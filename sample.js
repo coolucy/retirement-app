@@ -25,6 +25,7 @@
     pipe('퇴직연금', 'p2', 700000, 62, 76); pipe('개인연금', 'p1', 400000, 60, 79); pipe('배당주·배당 ETF', 'p1', 200000, 58, null);
     s.loans = [{ bank: '예시은행', name: '예시 대출', balance: 40000000, rate: 5, due: null, person: 'p1' }];
     add('p1', '2026-09', 7, '은행 대출', '대출원금', -1000000); add('p1', '2026-11', 15, '○○재단', '기부/헌금', -30000);
+    s.worth = [['2026-10-31', 0.96], ['2026-11-30', 1]].map(([date, k]) => { const v = x => Math.round(x * k); return { person: 'p1', date, items: [{ cls: '입출금', name: '예시 통장', value: 3000000 }, { cls: '예금·청약', name: '예시 적금', value: v(20000000) }, { cls: '주식·ETF', name: '예시 배당 ETF', value: v(30000000) }, { cls: '주식·ETF', name: '예시 전자', value: v(8000000) }, { cls: '연금·ISA', name: '예시 연금저축', value: v(25000000) }], invest: [{ broker: '예시증권', name: '예시 배당 ETF', cost: 27000000, value: v(30000000) }, { broker: '예시증권', name: '예시 전자', cost: 9000000, value: v(8000000) }], debts: [{ bank: '예시은행', name: '예시 대출', balance: 40000000 }] }; });
     s.watch = [{ name: '전자책', limit: 20000 }]; Core.learn(s.rules, '동네국밥', '동네국밥', '식비');
     return s;
   };
