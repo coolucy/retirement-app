@@ -137,3 +137,12 @@ test('기간 직접 지정과 원그래프 비율', () => {
   const m = C.summarize(s, p); A.equal(m.spend, 350); const d = C.pieData(m.rows, ['식비', '생활', '교통']); A.equal(d.total, 400); A.deepEqual(d.slices.map(x => [x.cat, x.share, x.slot]), [['식비', 0.75, 0], ['생활', 0.25, 1]]);
   const many = C.GROUPS.spend.slice(0, 12).map((cat, i) => ({ cat, total: 100 - i })), e = C.pieData(many, many.map(x => x.cat)); A.equal(e.slices.length, 8); A.equal(e.slices[7].cats.length, 5); A.equal(new Set(e.slices.map(x => x.slot)).size, 8); A.ok(Math.abs(e.slices.reduce((v, x) => v + x.share, 0) - 1) < 1e-9);
 });
+
+test('남은 돈의 합계는 항상 수입 − 지출과 같음', () => {
+  const cats = Object.keys(C.G); let seed = 11; const rnd = n => (seed = seed * 16807 % 2147483647) % n;
+  for (let k = 0; k < 40; k++) {
+    const s = C.empty(); s.people[0].real = '홍길순';
+    for (let i = 0; i < 60; i++) s.tx.push({ id: nid(), person: rnd(2) ? 'p1' : 'p2', date: '2026-0' + (1 + rnd(9)) + '-15', merchant: rnd(3) ? 'x' : '홍길순', ty: rnd(2) ? '이체' : '지출', cat: cats[rnd(cats.length)], amount: (rnd(2) ? 1 : -1) * (1 + rnd(9) * 1000) });
+    for (const p of ['2026', '2026-Q2', '2026-03', '2026-02-10~2026-05-20']) for (const who of ['', 'p1', 'p2']) { const m = C.summarize(s, p, who); A.equal(m.save + m.debt + m.spouse + m.moved + m.unknown + m.rest, m.net); A.equal(m.income - m.spend, m.net); }
+  }
+});
