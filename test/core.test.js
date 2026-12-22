@@ -129,3 +129,11 @@ test('재무현황 읽기: 종류 나누기, 종목 원금, 순자산', () => {
   const s = C.empty(), snap = (person, date, k) => s.worth.push({ person, date, items: [{ cls: '입출금', name: 'x', value: k }], invest: [], debts: [{ bank: 'b', name: 'n', balance: 100 }] }); A.equal(C.worthNow(s), null);
   snap('p1', '2026-11-30', 500); snap('p1', '2026-12-31', 900); snap('p2', '2026-12-10', 300); const w = C.worthNow(s); A.equal(w.assets, 1200); A.equal(w.net, 1000); A.equal(C.worthNow(s, 'p1').net, 800); A.ok(C.validState(s));
 });
+
+test('기간 직접 지정과 원그래프 비율', () => {
+  const p = '2026-03-10~2026-04-08'; A.deepEqual(C.monthsOf(p), ['2026-03', '2026-04']); A.equal(C.shift(p, -1), '2026-02-08~2026-03-09'); A.equal(C.typeOf(p), 'c');
+  const s = C.empty(), a = (date, cat, amount) => s.tx.push({ id: nid(), person: 'p1', date, merchant: 'x', cat, amount });
+  a('2026-03-09', '식비', -1); a('2026-03-10', '식비', -300); a('2026-04-08', '생활', -100); a('2026-04-09', '생활', -1); a('2026-04-01', '교통', 50);
+  const m = C.summarize(s, p); A.equal(m.spend, 350); const d = C.pieData(m.rows, ['식비', '생활', '교통']); A.equal(d.total, 400); A.deepEqual(d.slices.map(x => [x.cat, x.share, x.slot]), [['식비', 0.75, 0], ['생활', 0.25, 1]]);
+  const many = C.GROUPS.spend.slice(0, 12).map((cat, i) => ({ cat, total: 100 - i })), e = C.pieData(many, many.map(x => x.cat)); A.equal(e.slices.length, 8); A.equal(e.slices[7].cats.length, 5); A.equal(new Set(e.slices.map(x => x.slot)).size, 8); A.ok(Math.abs(e.slices.reduce((v, x) => v + x.share, 0) - 1) < 1e-9);
+});

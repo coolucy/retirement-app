@@ -36,7 +36,7 @@
     const has = id => S.tx.some(t => t.person === id), noFile = S.people.filter(p => !has(p.id));
     const alerts = S.loans.filter(l => l.due && C.dayDiff(l.due, today()) <= 120).map(l => {
       const d = C.dayDiff(l.due, today()); return `<div class="note"><b>대출 만기 ${d >= 0 ? d + '일 남음' : '지남'}</b> ${esc(l.bank)} ${man(l.balance)}원, ${esc(l.due)}. 연장이나 상환 계획을 은행에 확인하세요.</div>`; }).join('');
-    const ps = C.allPeriods(S, ui.type), list = ps.includes(ui.period) ? ps : [...ps, ui.period].sort();
+    const ps = ui.type === 'c' ? [] : C.allPeriods(S, ui.type), list = ps.includes(ui.period) ? ps : [...ps, ui.period].sort();
     const flow = [['저축·투자', s.save, s.saveRows.map(r => `${r.cat} ${man(r.total)}`).join(', ')], ['대출 원금 상환', s.debt, ''],
       ['부부간 이체', s.spouse, !ui.person && s.spouse && noFile.length ? `${noFile.map(p => p.name).join(', ')} 내역을 올리면 실제 쓴 곳이 나옵니다` : ''],
       ['내 다른 계좌로 보낸 돈', s.moved, 'lost'], ['확인이 필요한 이체', s.unknown, s.unknown ? '전체 내역에서 분류를 정해 주세요' : ''], [s.rest >= 0 ? '계산상 남은 돈' : '계산상 모자란 돈', Math.abs(s.rest), '통장 잔액이 아니라 이 기간의 수입에서 나간 돈을 뺀 금액']].filter((r, i, a) => i === a.length - 1 || Math.round(r[1]));
@@ -47,13 +47,13 @@
     const cut = s.rows.filter(r => r.verdict === 'over' || r.verdict === 'watch').sort((a, b) => b.diff - a.diff);
     const due = demo ? '' : C.uploadDue(S, today()).map(x => `<div class="note row between"><span><b>${esc(x.p.name)}의 내역을 올릴 때가 됐습니다.</b> 마지막은 ${x.last}, ${x.days}일 전입니다.${x.days > 120 ? ' 카드사에 따라 최근 6개월만 조회되니 서둘러 주세요.' : ''}</span><button class="btn small" data-act="view" data-v="upload">올리기</button></div>`).join('');
     return `${alerts}${due}
-    <div class="row between"><div class="row">${seg('type', [['m', '월'], ['q', '분기'], ['y', '연']], ui.type)}
-      <div class="row" style="gap:4px"><button class="btn" data-act="move" data-v="-1" aria-label="이전 기간">◀</button><select data-ch="period" aria-label="기간">${list.map(p => `<option value="${p}"${p === ui.period ? ' selected' : ''}>${C.label(p)}</option>`).join('')}</select><button class="btn" data-act="move" data-v="1" aria-label="다음 기간">▶</button></div></div>
+    <div class="row between"><div class="row">${seg('type', [['m', '월'], ['q', '분기'], ['y', '연'], ['c', '기간 지정']], ui.type)}
+      <div class="row" style="gap:4px"><button class="btn" data-act="move" data-v="-1" aria-label="이전 기간">◀</button>${ui.type === 'c' ? `<input type="date" data-cus="0" value="${ui.period.split('~')[0]}" aria-label="시작일"><span>~</span><input type="date" data-cus="1" value="${ui.period.split('~')[1]}" aria-label="마지막 날">` : `<select data-ch="period" aria-label="기간">${list.map(p => `<option value="${p}"${p === ui.period ? ' selected' : ''}>${C.label(p)}</option>`).join('')}</select>`}<button class="btn" data-act="move" data-v="1" aria-label="다음 기간">▶</button></div></div>
       <div class="row">${seg('person', [['', '부부 합산'], ...S.people.map(p => [p.id, p.name])], ui.person)}<button class="btn" data-act="excel">엑셀로 저장</button></div></div>
-    <section><dl class="big" style="margin:0"><div><dt>총수입</dt><dd>${won(s.income)}원</dd></div><div><dt>총지출</dt><dd>${won(s.spend)}원</dd><span class="sub">수입의 ${pct(s.spend, s.income)}</span></div><div class="net"><dt>${s.net >= 0 ? '수입이 더 많음' : '지출이 더 많음'}</dt><dd class="${s.net >= 0 ? 'plus' : 'minus'}">${sign(s.net)}원</dd><span class="sub">수입의 ${pct(s.net, s.income)}</span></div></dl>
+    <section><dl class="big" style="margin:0"><div><dt>총수입</dt><dd class="cin">${won(s.income)}원</dd></div><div><dt>총지출</dt><dd class="cout">${won(s.spend)}원</dd><span class="sub">수입의 ${pct(s.spend, s.income)}</span></div><div class="net"><dt>${s.net >= 0 ? '수입이 더 많음' : '지출이 더 많음'}</dt><dd class="${s.net >= 0 ? 'plus' : 'minus'}">${sign(s.net)}원</dd><span class="sub">수입의 ${pct(s.net, s.income)}</span></div></dl>
       <p class="sub" style="margin-top:10px">${ui.type === 'm' ? '' : `${C.label(ui.period)} 전체를 더한 금액입니다. `}${s.last ? `${esc(s.last)}까지의 내역` : '이 기간의 내역이 없습니다'}${s.partial && s.last ? '. 아직 다 채워지지 않은 달이 있습니다' : ''}${!ui.person && noFile.length ? `. ${esc(noFile.map(p => p.name).join(', '))} 내역은 아직 없습니다` : ''}</p></section>
     <section><h2>남은 돈이 간 곳</h2><p class="sub">비율은 총수입 대비입니다.</p><div class="scroll"><table><tbody>${flow.map((r, i) => `<tr${i === flow.length - 1 ? ' class="sum"' : ''}><td>${r[0]}</td><td class="n">${won(r[1])}원</td><td class="n">${pct(r[1], s.income)}</td><td class="sub">${r[2] === 'lost' ? `도착한 계좌의 기록이 없습니다: ${s.lost.slice(0, 4).map(t => `${esc(t.date)} ${sign(t.amount)}`).join(', ')}${s.lost.length > 4 ? ` 외 ${s.lost.length - 4}건` : ''} <button class="btn small" data-act="seelost">분류 정하기</button>` : esc(r[2])}</td></tr>`).join('')}</tbody></table></div>${cashView()}</section>
-    <section><h2>지출</h2><p class="sub">${s.nBase ? (ui.type === 'm' ? `평소는 직전 ${s.nBase}개월 평균` : `평소는 ${C.label(C.shift(ui.period, -1))}의 한 달 평균(${s.nBase}개월)`) + '입니다. 항목을 누르면 어디에 썼는지 나옵니다.' : '항목을 누르면 어디에 썼는지 나옵니다. 비교할 지난 자료가 쌓이면 평소와 비교해 드립니다.'}</p>
+    <section><h2>지출</h2>${pieView(s)}<p class="sub">${s.nBase ? (ui.type === 'm' ? `평소는 직전 ${s.nBase}개월 평균` : `평소는 ${C.label(C.shift(ui.period, -1))}의 한 달 평균(${s.nBase}개월)`) + '입니다. 항목을 누르면 어디에 썼는지 나옵니다.' : '항목을 누르면 어디에 썼는지 나옵니다. ' + (ui.type === 'c' ? '평소와의 비교는 월, 분기, 연에서 볼 수 있습니다.' : '비교할 지난 자료가 쌓이면 평소와 비교해 드립니다.')}</p>
       <div class="scroll"><table><thead><tr><th>항목</th>${many ? head : ''}<th class="n">합계</th><th class="n">비중</th>${ui.type === 'm' ? '' : '<th class="n">한 달 평균</th>'}<th class="n">평소와 차이</th><th>판단</th></tr></thead><tbody>
       ${s.rows.map(r => { const v = VERDICT[r.verdict]; return `<tr><td><button class="link" data-act="open" data-v="${esc(r.cat)}" aria-expanded="${ui.open === r.cat}">${esc(r.cat)}</button></td>${cells(r)}<td class="n"><b>${won(r.total)}</b></td><td class="n">${pct(r.total, s.spend)}</td>${ui.type === 'm' ? '' : `<td class="n">${r.avg == null ? '–' : won(r.avg)}</td>`}<td class="n">${r.diff == null ? '–' : sign(r.diff) + (r.base > 0 ? `<div class="sub">${r.diff > 0 ? '+' : ''}${pct(r.diff, r.base)}</div>` : '')}</td><td><span class="tag ${v[0]}">${r.top ? '절약 1순위' : v[1]}</span></td></tr>${ui.open === r.cat ? `<tr class="detail"><td colspan="${cols}">${drill(s, r.cat)}</td></tr>` : ''}`; }).join('') || `<tr><td colspan="${cols}">지출이 없습니다.</td></tr>`}
       </tbody><tfoot><tr><td>합계</td>${foot('spend')}<td class="n">${won(s.spend)}</td><td class="n">${s.spend > 0 ? '100%' : '–'}</td><td colspan="${ui.type === 'm' ? 2 : 3}"></td></tr></tfoot></table></div></section>
@@ -77,12 +77,26 @@
     ${left.map(l => `<p style="margin-top:10px">${esc(l.bank)} 남은 대출 <b>${won(l.balance)}원</b>${l.rate ? `, 금리 ${l.rate}%` : ''}${l.due ? `, 만기 ${esc(l.due)}` : ''}</p>`).join('')}
     <p class="sub">이자는 지출에 들어가고, 원금은 빚을 줄인 돈이라 지출에 넣지 않습니다. 한 번에 100만원 넘게 낸 날은 100만원 단위를 원금, 나머지를 이자로 나눈 추정이라 은행 기록과 조금 다를 수 있습니다.</p></section>`;
   }
+  function pieView(s) {
+    const tot = {}; for (const t of S.tx) if (C.G[t.cat] === 'spend') tot[t.cat] = (tot[t.cat] || 0) - t.amount;
+    const D = C.pieData(s.rows, Object.keys(tot).sort((a, b) => tot[b] - tot[a])); if (!D.total) return '';
+    const ETC = '그 밖의 항목', key = x => x.cat || ETC, col = x => x.slot < 0 ? 'var(--sx)' : `var(--s${x.slot})`, etc = D.slices.find(x => !x.cat), inEtc = etc && etc.cats.find(c => c.cat === ui.pick);
+    const cur = D.slices.find(x => key(x) === ui.pick) || (inEtc ? etc : null), show = inEtc ? { ...inEtc } : cur;
+    const pt = (r, a) => `${(150 + r * Math.sin(a)).toFixed(2)},${(150 - r * Math.cos(a)).toFixed(2)}`; let at = 0;
+    const arcs = D.slices.map(x => { const a = at, b = at += Math.min(x.share, 0.99999) * Math.PI * 2, big = b - a > Math.PI ? 1 : 0, mid = (a + b) / 2;
+      return `<path d="M${pt(140, a)}A140,140 0 ${big} 1 ${pt(140, b)}L${pt(84, b)}A84,84 0 ${big} 0 ${pt(84, a)}Z" fill="${col(x)}" class="${cur && cur !== x ? 'dim' : ''}" role="button" tabindex="0" aria-label="${esc(key(x))} ${pct(x.total, D.total)}" data-act="pick" data-v="${esc(key(x))}" data-tip="${esc(`${key(x)}\n${won(x.total)}원, ${pct(x.total, D.total)}`)}"/>` + (x.share >= 0.06 ? `<text x="${pt(112, mid).split(',')[0]}" y="${+pt(112, mid).split(',')[1] + 5}" text-anchor="middle" style="fill:${cur && cur !== x ? 'var(--ink)' : [1, 2, 3, 4, -1].includes(x.slot) ? '#191919' : '#fff'}">${Math.round(x.share * 100)}%</text>` : ''); }).join('');
+    const list = show && !show.cat ? `<table><tbody>${etc.cats.map(c => `<tr><td><button class="link" data-act="pick" data-v="${esc(c.cat)}">${esc(c.cat)}</button></td><td class="n">${pct(c.total, D.total)}</td><td class="n cout">${won(c.total)}원</td></tr>`).join('')}</tbody></table>` : show ? drill(s, show.cat) : '';
+    return `<div class="pie"><svg viewBox="0 0 300 300" role="group" aria-label="지출 항목별 비율 원그래프">${arcs}<text class="c1" x="150" y="143" text-anchor="middle">${esc(show ? show.cat || ETC : '총지출')}</text><text class="c2" x="150" y="168" text-anchor="middle">${show ? pct(show.total, D.total) : man(D.total) + '원'}</text></svg>
+    <div class="keys">${D.slices.map(x => `<button data-act="pick" data-v="${esc(key(x))}" aria-pressed="${cur === x}"><i style="background:${col(x)}"></i><span>${esc(key(x))}</span><span>${won(x.total)}원</span><b>${pct(x.total, D.total)}</b></button>`).join('')}</div></div>
+    ${show ? `<div class="picked"><div class="row between"><h3>${esc(show.cat || ETC)} <span class="sub">${won(show.total)}원, 지출의 ${pct(show.total, D.total)}</span></h3><button class="btn small" data-act="pick" data-v="">닫기</button></div><div class="scroll">${list}</div></div>` : '<p class="sub">원그래프나 항목 이름을 누르면 어디에 썼는지 나옵니다.</p>'}`;
+  }
   function drill(s, cat) {
     const m = {}; for (const t of s.txs) if (t.cat === cat) { const k = C.norm(t.merchant), o = m[k] || (m[k] = { name: t.merchant, sub: t.sub, n: 0, v: 0 }); o.n++; o.v -= t.amount; }
     const a = Object.values(m).sort((x, y) => y.v - x.v);
     return `<table><tbody>${a.slice(0, 12).map(o => `<tr><td>${esc(mask(o.name))}</td><td>${esc(o.sub || '')}</td><td class="n">${o.n}번</td><td class="n">${won(o.v)}원</td></tr>`).join('')}</tbody></table>${a.length > 12 ? `<p>그 밖에 ${a.length - 12}곳, ${won(a.slice(12).reduce((x, o) => x + o.v, 0))}원</p>` : ''}<button class="btn small" data-act="seecat" data-v="${esc(cat)}">건별로 보기</button>`;
   }
   function trendData() {
+    if (ui.type === 'c') return C.monthsOf(ui.period).slice(-24).map(p => ({ p, s: C.summarize(S, p, ui.person) }));
     const ps = C.allPeriods(S, ui.type), end = ps.length && ps[ps.length - 1] > ui.period ? ps[ps.length - 1] : ui.period;
     const n = { m: 12, q: 8, y: 5 }[ui.type], a = []; for (let i = n - 1; i >= 0; i--) a.push(C.shift(end, -i));
     while (a.length > 1 && a[0] < ps[0]) a.shift();
@@ -93,12 +107,12 @@
     const pow = 10 ** Math.floor(Math.log10(max / 4)), st = [1, 2, 2.5, 5, 10].map(k => k * pow).find(k => k * 4 >= max), top = st * 4;
     const y = v => T + (H - T - B) * (1 - Math.max(0, v) / top), band = (W - L) / d.length, bw = Math.min(24, band * 0.3);
     const bar = (x, v, c) => { const h = y(0) - y(v), r = Math.min(4, h); return h < 0.5 ? '' : `<path fill="${c}" d="M${x},${y(0)}v${-(h - r)}q0,${-r} ${r},${-r}h${bw - 2 * r}q${r},0 ${r},${r}v${h - r}z"/>`; };
-    const short = p => ui.type === 'm' ? +p.slice(5) + '월' : ui.type === 'q' ? `${p.slice(2, 4)}년 ${p[6]}분기` : p + '년';
+    const short = p => ui.type === 'm' || ui.type === 'c' ? +p.slice(5) + '월' : ui.type === 'q' ? `${p.slice(2, 4)}년 ${p[6]}분기` : p + '년';
     return `<section><div class="row between"><h2>수입과 지출 흐름</h2><div class="legend"><span><i style="background:var(--in)"></i>수입</span><span><i style="background:var(--out)"></i>지출</span></div></div>
     <div class="scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:620px;display:block" role="img" aria-label="기간별 수입과 지출 막대그래프. 아래 표에 같은 값이 있습니다.">
     ${[0, 1, 2, 3, 4].map(i => `<line x1="${L}" x2="${W}" y1="${y(st * i)}" y2="${y(st * i)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(st * i) + 4}" text-anchor="end">${st * i ? man(st * i) : 0}</text>`).join('')}
     ${d.map((x, i) => { const c = L + band * (i + 0.5); return bar(c - bw - 1, x.s.income, 'var(--in)') + bar(c + 1, x.s.spend, 'var(--out)') + `<text x="${c}" y="${H - 12}" text-anchor="middle">${short(x.p)}</text><rect class="hit" tabindex="0" x="${L + band * i}" y="0" width="${band}" height="${H - B}" data-tip="${esc(`${C.label(x.p)}\n수입 ${won(x.s.income)}원\n지출 ${won(x.s.spend)}원\n차이 ${sign(x.s.net)}원`)}"/>`; }).join('')}</svg></div>
-    <div class="scroll"><table><thead><tr><th>기간</th><th class="n">수입</th><th class="n">지출</th><th class="n">지출 비율</th><th class="n">플러스/마이너스</th><th class="n">저축·투자</th><th class="n">저축 비율</th></tr></thead><tbody>${d.slice().reverse().map(x => `<tr><td>${C.label(x.p)}${x.s.partial ? ' <span class="sub">일부</span>' : ''}</td><td class="n">${won(x.s.income)}</td><td class="n">${won(x.s.spend)}</td><td class="n">${x.s.partial && ui.type === 'm' ? '–' : pct(x.s.spend, x.s.income)}</td><td class="n ${x.s.net >= 0 ? 'plus' : 'minus'}">${sign(x.s.net)}</td><td class="n">${won(x.s.save)}</td><td class="n">${x.s.partial && ui.type === 'm' ? '–' : pct(x.s.save, x.s.income)}</td></tr>`).join('')}</tbody></table></div><p class="sub">비율은 그 기간 수입 대비입니다.</p></section>`;
+    <div class="scroll"><table><thead><tr><th>기간</th><th class="n">수입</th><th class="n">지출</th><th class="n">지출 비율</th><th class="n">플러스/마이너스</th><th class="n">저축·투자</th><th class="n">저축 비율</th></tr></thead><tbody>${d.slice().reverse().map(x => `<tr><td>${C.label(x.p)}${x.s.partial ? ' <span class="sub">일부</span>' : ''}</td><td class="n cin">${won(x.s.income)}</td><td class="n cout">${won(x.s.spend)}</td><td class="n">${x.s.partial && ui.type === 'm' ? '–' : pct(x.s.spend, x.s.income)}</td><td class="n ${x.s.net >= 0 ? 'plus' : 'minus'}">${sign(x.s.net)}</td><td class="n">${won(x.s.save)}</td><td class="n">${x.s.partial && ui.type === 'm' ? '–' : pct(x.s.save, x.s.income)}</td></tr>`).join('')}</tbody></table></div><p class="sub">비율은 그 기간 수입 대비입니다.${ui.type === 'c' ? ' 여기서는 지정한 기간이 걸친 달 전체를 보여 줍니다.' : ''}</p></section>`;
   }
 
   /* ---------- 자산 ---------- */
@@ -224,7 +238,7 @@
   }
   const gname = g => esc(mask(g.merchant)) + (g.items.length > 1 ? ` <span class="sub">${g.items.length}건</span>` : '');
   function reviewRow(g, i) {
-    return `<tr><td class="w"><button class="link" data-act="gopen" data-v="${i}" aria-expanded="${!!up.open[i]}">${gname(g)}</button></td><td class="n">${sign(g.total)}원</td><td class="w sub">${esc(g.from || '')}</td><td class="w"><select data-group="${i}" aria-label="${esc(g.merchant)} 분류">${opts(g.cat, loanOpt(g.cat))}</select></td><td class="w sub">${esc(g.why)}</td><td class="w">${g.special ? '' : `<label><input type="checkbox" data-always="${i}"${g.always ? ' checked' : ''}> 다음부터 묻지 않기</label>`}</td></tr>
+    return `<tr><td class="w"><button class="link" data-act="gopen" data-v="${i}" aria-expanded="${!!up.open[i]}">${gname(g)}</button></td><td class="n ${g.cat === C.EXCLUDE ? 'cnone' : g.total > 0 ? 'cin' : 'cout'}">${sign(g.total)}원</td><td class="w sub">${esc(g.from || '')}</td><td class="w"><select data-group="${i}" aria-label="${esc(g.merchant)} 분류">${opts(g.cat, loanOpt(g.cat))}</select></td><td class="w sub">${esc(g.why)}</td><td class="w">${g.special ? '' : `<label><input type="checkbox" data-always="${i}"${g.always ? ' checked' : ''}> 다음부터 묻지 않기</label>`}</td></tr>
     ${up.open[i] ? `<tr class="detail"><td colspan="6" class="w">${g.items.slice(0, 60).map(t => `${esc(t.date)} ${esc(t.time.slice(0, 5))} ${esc(mask(t.merchant))} <b>${sign(t.amount)}원</b> ${esc(t.pay)}${t.memo ? ` (메모: ${esc(t.memo)})` : ''}`).join('<br>')}</td></tr>` : ''}`;
   }
   function reviewView() {
@@ -257,16 +271,16 @@
   /* ---------- 전체 내역 ---------- */
   function filtered() {
     const q = C.norm(ui.q), lost = ui.lost && new Set(C.lostMoves(S));
-    return S.tx.filter(t => (!lost || lost.has(t)) && (!ui.person || t.person === ui.person) && (!ui.cat || t.cat === ui.cat) && (!ui.month || t.date.startsWith(ui.month)) && (!q || C.norm(t.merchant + t.memo + t.pay).includes(q))).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+    return S.tx.filter(t => (!lost || lost.has(t)) && (!ui.person || t.person === ui.person) && (!ui.cat || t.cat === ui.cat) && (!ui.month || C.inPeriod(ui.month)(t.date)) && (!q || C.norm(t.merchant + t.memo + t.pay).includes(q))).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
   }
   function listView() {
     const a = filtered(), used = new Set(S.tx.map(t => t.cat)), months = [...new Set(S.tx.map(t => t.date.slice(0, 7)))].sort().reverse();
     return `<section><h2>전체 내역</h2><div class="row" style="margin:10px 0">${seg('person', [['', '모두'], ...S.people.map(p => [p.id, p.name])], ui.person)}
-    <select data-ch="month" aria-label="월"><option value="">모든 기간</option>${months.map(m => `<option value="${m}"${m === ui.month ? ' selected' : ''}>${C.label(m)}</option>`).join('')}</select>
+    <select data-ch="month" aria-label="월"><option value="">모든 기간</option>${ui.month && C.typeOf(ui.month) !== 'm' ? `<option value="${ui.month}" selected>${C.label(ui.month)}</option>` : ''}${months.map(m => `<option value="${m}"${m === ui.month ? ' selected' : ''}>${C.label(m)}</option>`).join('')}</select>
     <select data-ch="cat" aria-label="분류"><option value="">모든 분류</option>${Object.keys(C.G).filter(c => used.has(c)).map(c => `<option${c === ui.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
     <form data-form="search" class="row"><input name="q" type="search" placeholder="사용처, 메모 검색" value="${esc(ui.q)}" aria-label="검색"><button class="btn">찾기</button></form></div>
-    ${ui.lost ? '<div class="note row between" style="margin-bottom:10px"><span>도착한 계좌의 기록이 없는 이동만 보고 있습니다. 어디로 보냈는지 기억나면 저축, 투자처럼 분류를 정해 주세요.</span><button class="btn small" data-act="alllist">전체 보기</button></div>' : ''}<p class="sub">${won(a.length)}건, 합계 ${sign(a.reduce((s, t) => s + t.amount, 0))}원. 분류를 바꾸면 다음부터 기억합니다.</p>
-    <div class="scroll"><table><thead><tr><th>날짜</th><th>사람</th><th>내용</th><th class="n">금액</th><th>분류</th><th></th></tr></thead><tbody>${a.slice(0, ui.limit).map(t => `<tr><td style="white-space:nowrap">${esc(t.date)}</td><td>${esc(pname(t.person))}</td><td>${esc(mask(t.merchant))}<div class="sub">${esc([t.pay, t.memo].filter(Boolean).join(', '))}</div></td><td class="n">${sign(t.amount)}</td><td><select data-tx="${esc(t.id)}" aria-label="분류">${opts(t.cat)}</select></td><td>${t.src === 'manual' ? `<button class="btn small" data-act="deltx" data-v="${esc(t.id)}">삭제</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6">조건에 맞는 내역이 없습니다.</td></tr>'}</tbody></table></div>
+    ${ui.lost ? '<div class="note row between" style="margin-bottom:10px"><span>도착한 계좌의 기록이 없는 이동만 보고 있습니다. 어디로 보냈는지 기억나면 저축, 투자처럼 분류를 정해 주세요.</span><button class="btn small" data-act="alllist">전체 보기</button></div>' : ''}<p class="sub">${won(a.length)}건, 합계 ${sign(a.reduce((s, t) => s + t.amount, 0))}원. 분류를 바꾸면 다음부터 기억합니다. <span class="cin">+ 들어온 돈</span>, <span class="cout">− 나간 돈</span>, <span class="cnone">회색은 합계에서 뺀 이동</span></p>
+    <div class="scroll"><table><thead><tr><th>날짜</th><th>사람</th><th>내용</th><th class="n">금액</th><th>분류</th><th></th></tr></thead><tbody>${a.slice(0, ui.limit).map(t => `<tr><td style="white-space:nowrap">${esc(t.date)}</td><td>${esc(pname(t.person))}</td><td>${esc(mask(t.merchant))}<div class="sub">${esc([t.pay, t.memo].filter(Boolean).join(', '))}</div></td><td class="n ${C.G[t.cat] === 'none' ? 'cnone' : t.amount > 0 ? 'cin' : 'cout'}">${sign(t.amount)}</td><td><select data-tx="${esc(t.id)}" aria-label="분류">${opts(t.cat)}</select></td><td>${t.src === 'manual' ? `<button class="btn small" data-act="deltx" data-v="${esc(t.id)}">삭제</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6">조건에 맞는 내역이 없습니다.</td></tr>'}</tbody></table></div>
     ${a.length > ui.limit ? '<button class="btn" data-act="more" style="margin-top:12px">더 보기</button>' : ''}</section>`;
   }
   async function changeTx(id, cat) {
@@ -349,9 +363,9 @@
   }
   const num = v => { const n = C.parseAmount(v); return n == null ? null : Math.abs(n); };
   const ACT = {
-    view: v => { view = v; ui.lost = false; render(true); }, seelost: () => { ui.lost = true; ui.cat = ''; ui.q = ''; ui.month = ui.type === 'q' ? '' : ui.period; view = 'list'; render(true); }, alllist: () => { ui.lost = false; ui.month = ''; render(); }, type: v => { const last = ui.period ? C.monthsOf(ui.period).filter(m => S.tx.some(t => t.date.startsWith(m))).pop() || C.monthsOf(ui.period)[0] : C.defaultMonth(S); ui.type = v; ui.period = C.toPeriod(last, v); render(); },
+    view: v => { view = v; ui.lost = false; render(true); }, seelost: () => { ui.lost = true; ui.cat = ''; ui.q = ''; ui.month = ui.period; view = 'list'; render(true); }, alllist: () => { ui.lost = false; ui.month = ''; render(); }, pick: v => { ui.pick = ui.pick === v ? '' : v; render(); }, type: v => { if (v === 'c') { if (ui.type !== 'c') { const m = C.monthsOf(ui.period); ui.period = `${m[0]}-01~${C.addDays(C.addMonths(m[m.length - 1], 1) + '-01', -1)}`; ui.type = 'c'; } return render(); } const last = ui.period ? C.monthsOf(ui.period).filter(m => S.tx.some(t => t.date.startsWith(m))).pop() || C.monthsOf(ui.period)[0] : C.defaultMonth(S); ui.type = v; ui.period = C.toPeriod(last, v); render(); },
     person: v => { ui.person = v; render(); }, move: v => { ui.period = C.shift(ui.period, +v); render(); }, open: v => { ui.open = ui.open === v ? null : v; render(); },
-    seecat: v => { ui.cat = v; ui.month = ui.type === 'm' ? ui.period : ui.type === 'y' ? ui.period : ''; ui.q = ''; ui.limit = 200; view = 'list'; render(true); }, more: () => { ui.limit += 300; render(); },
+    seecat: v => { ui.cat = v; ui.month = ui.period; ui.q = ''; ui.limit = 200; view = 'list'; render(true); }, more: () => { ui.limit += 300; render(); },
     skip: async v => { const k = S.plan.skip; S.plan.skip = k.includes(v) ? k.filter(x => x !== v) : [...k, v]; await save(); render(); },
     editpipe: v => { ui.edit = v; ui.kind = ''; render(); const f = $('[data-form=pipe] [name=monthly]'); if (v && f) f.focus(); },
     delpipe: async v => { if (confirm('이 소득을 삭제할까요?')) { S.pipes = S.pipes.filter(p => p.id !== v); await save(); render(); } },
@@ -368,10 +382,12 @@
   };
   function keepOpen(f) { const o = [...document.querySelectorAll('#main details')].map(d => d.open); f(); document.querySelectorAll('#main details').forEach((d, i) => d.open = !!o[i]); }
   addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b) ACT[b.dataset.act](b.dataset.v); });
+  addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('path[data-act]')) { e.preventDefault(); const v = e.target.dataset.v; ACT.pick(v); const n = [...document.querySelectorAll('path[data-act]')].find(x => x.dataset.v === v); if (n) n.focus(); } });
   addEventListener('change', async e => {
     const t = e.target, d = t.dataset;
     if ('file' in d) fileChosen();
     else if ('who' in d) whoChanged();
+    else if (d.cus) { const p = ui.period.split('~'); p[+d.cus] = t.value; if (!t.value || p[0] > p[1]) { toast('시작일이 마지막 날보다 늦지 않게 골라 주세요.'); render(); } else { ui.period = p.join('~'); render(); } }
     else if (d.span) up[d.span] = t.value;
     else if ('kind' in d) { if (!ui.edit) { const f = new FormData(t.form); ui.kind = t.value; render(); for (const k of ['monthly', 'start', 'end', 'name']) $(`[data-form=pipe] [name=${k}]`).value = f.get(k); } }
     else if (d.ch) { ui[d.ch] = t.value; ui.limit = 200; render(); }

@@ -351,8 +351,12 @@
   }
 
   /* ---- 기간 ---- */
-  const typeOf = p => p.length === 4 ? 'y' : p.includes('Q') ? 'q' : 'm';
+  const typeOf = p => p.includes('~') ? 'c' : p.length === 4 ? 'y' : p.includes('Q') ? 'q' : 'm';
+  // 직접 지정한 기간은 '2026-03-01~2026-05-15'
+  const inPeriod = p => { if (typeOf(p) === 'c') { const [a, b] = p.split('~'); return x => x >= a && x <= b; } const s = new Set(monthsOf(p)); return x => s.has(x.slice(0, 7)); };
+  const addDays = (x, n) => new Date(Date.parse(x) + n * 864e5).toISOString().slice(0, 10);
   function monthsOf(p) {
+    if (typeOf(p) === 'c') { const [a, b] = p.split('~'), out = []; for (let m = a.slice(0, 7); m <= b.slice(0, 7); m = addMonths(m, 1)) out.push(m); return out; }
     const y = p.slice(0, 4), t = typeOf(p);
     if (t === 'm') return [p];
     const s = t === 'y' ? 1 : (+p[6] - 1) * 3 + 1, n = t === 'y' ? 12 : 3;
@@ -363,9 +367,10 @@
     return `${Math.floor(i / 12)}-${pad(i % 12 + 1)}`;
   }
   function toPeriod(m, t) { return t === 'm' ? m : t === 'y' ? m.slice(0, 4) : `${m.slice(0, 4)}-Q${Math.ceil(+m.slice(5) / 3)}`; }
-  function shift(p, n) { const t = typeOf(p); return toPeriod(addMonths(monthsOf(p)[0], n * { m: 1, q: 3, y: 12 }[t]), t); }
+  function shift(p, n) { const t = typeOf(p); if (t === 'c') { const [a, b] = p.split('~'), k = (dayDiff(b, a) + 1) * n; return addDays(a, k) + '~' + addDays(b, k); } return toPeriod(addMonths(monthsOf(p)[0], n * { m: 1, q: 3, y: 12 }[t]), t); }
   function label(p) {
     const t = typeOf(p), y = p.slice(0, 4);
+    if (t === 'c') return p.replace('~', ' ~ ');
     return t === 'y' ? `${y}년` : t === 'q' ? `${y}년 ${p[6]}분기(${p[6] * 3 - 2}~${p[6] * 3}월)` : `${y}년 ${+p.slice(5)}월`;
   }
 
@@ -391,10 +396,10 @@
     return out;
   }
   function summarize(state, period, person) {
-    const all = state.tx.filter(t => !person || t.person === person), set = new Set(monthsOf(period));
-    const cur = all.filter(t => set.has(t.date.slice(0, 7))), full = fullMonths(all);
-    const curFull = monthsOf(period).filter(m => full.has(m));
-    const baseM = (typeOf(period) === 'm' ? [1, 2, 3].map(i => addMonths(period, -i)) : monthsOf(shift(period, -1))).filter(m => full.has(m));
+    const all = state.tx.filter(t => !person || t.person === person), inP = inPeriod(period), kind = typeOf(period);
+    const cur = all.filter(t => inP(t.date)), full = fullMonths(all);
+    const curFull = monthsOf(period).filter(m => full.has(m) && inP(m + '-01') && inP(`${m}-${lastDay(m)}`));
+    const baseM = (kind === 'c' ? [] : kind === 'm' ? [1, 2, 3].map(i => addMonths(period, -i)) : monthsOf(shift(period, -1))).filter(m => full.has(m));
     const tot = { income: 0, spend: 0, save: 0, debt: 0, spouse: 0, unknown: 0 }, by = {}, cats = {}, base = {}, inFull = {};
     const cf = new Set(curFull), bs = new Set(baseM);
     for (const t of all) {
@@ -402,7 +407,7 @@
       const v = g === 'income' ? t.amount : -t.amount;
       if (bs.has(m)) base[t.cat] = (base[t.cat] || 0) + v;
       if (cf.has(m)) inFull[t.cat] = (inFull[t.cat] || 0) + v;
-      if (!set.has(m)) continue;
+      if (!inP(t.date)) continue;
       tot[g] += v;
       const c = cats[t.cat] || (cats[t.cat] = { cat: t.cat, group: g, total: 0, n: 0, by: {} });
       c.total += v; c.n++; c.by[t.person] = (c.by[t.person] || 0) + v;
@@ -415,7 +420,7 @@
       const verdict = PROTECTED.includes(c.cat) ? 'protected' : diff == null ? 'none' : diff >= 30000 && diff >= b * 0.2 ? 'over' : diff >= 10000 && diff >= b * 0.1 ? 'watch' : 'ok';
       return { ...c, avg, base: b, diff, verdict };
     }).sort((a, b) => b.total - a.total);
-    const lost = lostMoves(state).filter(t => (!person || t.person === person) && set.has(t.date.slice(0, 7))), moved = -lost.reduce((v, t) => v + t.amount, 0);
+    const lost = lostMoves(state).filter(t => (!person || t.person === person) && inP(t.date)), moved = -lost.reduce((v, t) => v + t.amount, 0);
     const top = rows.filter(r => r.verdict === 'over').sort((a, b) => b.diff - a.diff)[0]; if (top) top.top = true;
     return { ...tot, net: tot.income - tot.spend, moved, lost, rest: tot.income - tot.spend - tot.save - tot.debt - tot.spouse - tot.unknown - moved,
       rows, incomeRows: list('income'), saveRows: list('save'), by, txs: cur, nFull: curFull.length, nBase: baseM.length,
@@ -423,18 +428,27 @@
       saving: rows.filter(r => r.verdict === 'over' || r.verdict === 'watch').reduce((s, r) => s + r.diff, 0) };
   }
   function loanStats(state, period, person) { // 낸 이자와 갚은 원금
-    const a = state.tx.filter(t => (!person || t.person === person) && (t.cat === '대출이자' || t.cat === '대출원금')), set = new Set(monthsOf(period)), dates = a.map(t => t.date).sort();
+    const a = state.tx.filter(t => (!person || t.person === person) && (t.cat === '대출이자' || t.cat === '대출원금')), inP = inPeriod(period), dates = a.map(t => t.date).sort();
     const sum = f => { const x = a.filter(f), s = c => x.filter(t => t.cat === c).reduce((v, t) => v - t.amount, 0), i = s('대출이자'), p = s('대출원금'); return { interest: i, principal: p, total: i + p, n: x.filter(t => !t.part).length }; };
-    return { any: a.length > 0, from: dates[0] || '', to: dates[dates.length - 1] || '', period: sum(t => set.has(t.date.slice(0, 7))), year: sum(t => t.date.startsWith(period.slice(0, 4))), all: sum(() => true),
+    return { any: a.length > 0, from: dates[0] || '', to: dates[dates.length - 1] || '', period: sum(t => inP(t.date)), year: sum(t => t.date.startsWith(period.slice(0, 4))), all: sum(() => true),
       years: [...new Set(dates.map(x => x.slice(0, 4)))].map(y => ({ y, ...sum(t => t.date.startsWith(y)) })) };
+  }
+  function pieData(rows, all) { // 큰 항목 7개와 나머지. 색 번호는 전체 순위를 따라 기간이 바뀌어도 되도록 유지
+    const pos = rows.filter(r => r.total > 0).sort((a, b) => b.total - a.total), few = pos.length <= 8 ? pos : pos.slice(0, 7), rest = pos.slice(few.length), total = pos.reduce((v, r) => v + r.total, 0);
+    const used = new Set(), slot = {}, want = c => (all.indexOf(c) + 8) % 8;
+    for (const r of few) if (!used.has(want(r.cat))) { slot[r.cat] = want(r.cat); used.add(slot[r.cat]); }
+    for (const r of few) if (slot[r.cat] == null) { let i = 0; while (used.has(i)) i++; slot[r.cat] = i; used.add(i); }
+    const out = few.map(r => ({ cat: r.cat, total: r.total, share: r.total / total, slot: slot[r.cat] }));
+    if (rest.length) { const v = rest.reduce((x, r) => x + r.total, 0); out.push({ cat: '', total: v, share: v / total, slot: -1, cats: rest.map(r => ({ cat: r.cat, total: r.total, share: r.total / total })) }); }
+    return { total, slices: out };
   }
   function allPeriods(state, t) { return [...new Set(state.tx.filter(x => G[x.cat] !== 'none').map(x => toPeriod(x.date.slice(0, 7), t)))].sort(); }
   function defaultMonth(state) { const f = [...fullMonths(state.tx)]; return f.length ? f[f.length - 1] : (allPeriods(state, 'm').pop() || null); }
   function watchStats(state, w, period, person) {
     const k = norm(w.name), hit = state.tx.filter(t => (!person || t.person === person) && k && norm(t.merchant).includes(k) && G[t.cat] === 'spend');
-    const set = new Set(monthsOf(period)), y = period.slice(0, 4), sum = f => hit.filter(f).reduce((s, t) => s - t.amount, 0);
+    const inP = inPeriod(period), y = period.slice(0, 4), sum = f => hit.filter(f).reduce((s, t) => s - t.amount, 0);
     const end = monthsOf(period).slice(-1)[0], from = addMonths(end, -11);
-    return { period: sum(t => set.has(t.date.slice(0, 7))), n: hit.filter(t => set.has(t.date.slice(0, 7))).length, year: sum(t => t.date.startsWith(y)),
+    return { period: sum(t => inP(t.date)), n: hit.filter(t => inP(t.date)).length, year: sum(t => t.date.startsWith(y)),
       last12: sum(t => t.date.slice(0, 7) >= from && t.date.slice(0, 7) <= end) };
   }
 
@@ -521,6 +535,6 @@
   }
   const empty = () => upgrade({ v: 2, people: [{ id: 'p1', name: '나', real: '' }, { id: 'p2', name: '남편', real: '' }], tx: [], rules: {}, watch: [], loans: [] });
 
-  return { readWorth, worthNow, readCash, lostMoves, loanStats, PIPES, WORK, JOINT, upgrade, planYears, segments, planSummary, parseFileName, uploadDue, GROUPS, GROUP_NAMES, G, EXCLUDE, LOAN, UNKNOWN, NOCARD, SPOUSE, AUTO_AFTER, isCat, norm, keyOf, keyword, parseDate, parseAmount, detect, extract, isBankSalad, readBankSalad, readLoans,
+  return { inPeriod, addDays, pieData, readWorth, worthNow, readCash, lostMoves, loanStats, PIPES, WORK, JOINT, upgrade, planYears, segments, planSummary, parseFileName, uploadDue, GROUPS, GROUP_NAMES, G, EXCLUDE, LOAN, UNKNOWN, NOCARD, SPOUSE, AUTO_AFTER, isCat, norm, keyOf, keyword, parseDate, parseAmount, detect, extract, isBankSalad, readBankSalad, readLoans,
     fromGeneric, splitDuplicates, buildReview, learn, learnFromReview, commit, typeOf, monthsOf, addMonths, toPeriod, shift, label, fullMonths, summarize, allPeriods, defaultMonth, watchStats, validState, empty, dayDiff };
 });
