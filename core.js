@@ -18,6 +18,9 @@
   const GROUP_NAMES = { income: '수입', spend: '지출', save: '저축·투자', debt: '대출 원금', spouse: '부부간', unknown: '확인 필요', none: '제외' };
   const EXCLUDE = '합계 제외', LOAN = '대출 상환(이자·원금 나누기)', UNKNOWN = '이체(미확인)', NOCARD = '카드(내역 없음)', SPOUSE = '부부간 이체';
   const G = {}; for (const g in GROUPS) for (const c of GROUPS[g]) G[c] = g;
+  // 용도를 모르는 입금은 일단 수입으로 셈. 고르는 분류가 아니라 화면에만 쓰는 이름
+  const INCHECK = '확인 전 입금';
+  const catOf = t => t.cat === UNKNOWN && t.amount > 0 ? INCHECK : t.cat, groupOf = t => catOf(t) === INCHECK ? 'income' : G[t.cat];
   const isCat = c => Object.prototype.hasOwnProperty.call(G, c);
   const PROTECTED = ['의료/건강', '경조/선물', '기부/헌금', '금융/세금', '대출이자', '보험', '자녀', '교육/학습', NOCARD]; // 절약 후보로 권하지 않음
   const AUTO_AFTER = 3; // 같은 답을 이만큼 하면 자동 분류
@@ -42,6 +45,7 @@
   KW.sort((a, b) => b[0].length - a[0].length); // 긴 단어 우선(동물병원 > 병원)
 
   const SALARY = /급여|월급|상여|인센티브|성과급|연말정산/;
+  const INSURER = /손보|손해보험|생명보험|화재|보험/;
   const PREMIUM = /^(교보|메리츠|삼성|한화|DB|KB|현대|흥국|동양|신한|라이나|농협|롯데|AIA)[^\d]{0,6}\d{2}-\d{3}$/i; // 보험료 자동이체 표기: 회사+월-회차
 
   function norm(s) {
@@ -286,6 +290,7 @@
       if (t.c === '내계좌이체') {
         if (pre.pairs.has(t)) return res('저축', false, '예금·청약 계좌로 옮긴 돈');
         if (/아이부자|용돈/.test(t.merchant) && out) return res('자녀', true, '자녀 카드 충전으로 보임');
+        if (INSURER.test(t.merchant) && !out) return res('기타수입', false, '보험사에서 받은 돈');
         return res(EXCLUDE, false, '내 계좌끼리 옮긴 돈');
       }
       if (fam) return res(EXCLUDE, true, '본인 이름과 같음');
@@ -403,17 +408,17 @@
     const tot = { income: 0, spend: 0, save: 0, debt: 0, spouse: 0, unknown: 0 }, by = {}, cats = {}, base = {}, inFull = {};
     const cf = new Set(curFull), bs = new Set(baseM);
     for (const t of all) {
-      const m = t.date.slice(0, 7), g = G[t.cat]; if (g === 'none') continue;
+      const m = t.date.slice(0, 7), g = groupOf(t), ct = catOf(t); if (g === 'none') continue;
       const v = g === 'income' ? t.amount : -t.amount;
       if (bs.has(m)) base[t.cat] = (base[t.cat] || 0) + v;
       if (cf.has(m)) inFull[t.cat] = (inFull[t.cat] || 0) + v;
       if (!inP(t.date)) continue;
       tot[g] += v;
-      const c = cats[t.cat] || (cats[t.cat] = { cat: t.cat, group: g, total: 0, n: 0, by: {} });
+      const c = cats[ct] || (cats[ct] = { cat: ct, group: g, total: 0, n: 0, by: {} });
       c.total += v; c.n++; c.by[t.person] = (c.by[t.person] || 0) + v;
       const p = by[t.person] || (by[t.person] = { income: 0, spend: 0 }); if (g in p) p[g] += v;
     }
-    const list = g => GROUPS[g].filter(c => cats[c]).map(c => cats[c]);
+    const list = g => (g === 'income' ? [...GROUPS.income, INCHECK] : GROUPS[g]).filter(c => cats[c]).map(c => cats[c]);
     const rows = list('spend').map(c => {
       const avg = curFull.length ? (inFull[c.cat] || 0) / curFull.length : null, b = baseM.length ? (base[c.cat] || 0) / baseM.length : null;
       const diff = avg == null || b == null ? null : avg - b;
@@ -422,7 +427,7 @@
     }).sort((a, b) => b.total - a.total);
     const lost = lostMoves(state).filter(t => (!person || t.person === person) && inP(t.date)), moved = -lost.reduce((v, t) => v + t.amount, 0);
     const top = rows.filter(r => r.verdict === 'over').sort((a, b) => b.diff - a.diff)[0]; if (top) top.top = true;
-    return { ...tot, net: tot.income - tot.spend, moved, lost, rest: tot.income - tot.spend - tot.save - tot.debt - tot.spouse - tot.unknown - moved,
+    return { ...tot, net: tot.income - tot.spend, moved, lost, moves: tot.save + tot.debt + tot.spouse + tot.unknown + moved, rest: tot.income - tot.spend - tot.save - tot.debt - tot.spouse - tot.unknown - moved,
       rows, incomeRows: list('income'), saveRows: list('save'), by, txs: cur, nFull: curFull.length, nBase: baseM.length,
       last: cur.reduce((m, t) => t.date > m ? t.date : m, ''), partial: curFull.length < monthsOf(period).length,
       saving: rows.filter(r => r.verdict === 'over' || r.verdict === 'watch').reduce((s, r) => s + r.diff, 0) };
@@ -465,6 +470,7 @@
     if (s.files === undefined) s.files = [];
     if (s.cash === undefined) s.cash = [];
     if (s.worth === undefined) s.worth = [];
+    if (!s.fixIns) { s.fixIns = true; if (Array.isArray(s.tx)) for (const t of s.tx) if (isObj(t) && t.ty === '이체' && t.cat === EXCLUDE && t.amount > 0 && INSURER.test(t.merchant)) t.cat = '기타수입'; } // 보험금이 내 계좌 이동으로 빠져 있던 것
     // 전에는 기부가 경조/선물 안에 들어 있었음. 직접 고친 내역은 세부 항목이 비어 있어 바뀌지 않음
     if (Array.isArray(s.tx)) for (const t of s.tx) if (isObj(t) && t.cat === '경조/선물' && t.sub === '기부/헌금') { t.cat = '기부/헌금'; t.sub = ''; }
     return s;
@@ -535,6 +541,6 @@
   }
   const empty = () => upgrade({ v: 2, people: [{ id: 'p1', name: '나', real: '' }, { id: 'p2', name: '남편', real: '' }], tx: [], rules: {}, watch: [], loans: [] });
 
-  return { inPeriod, addDays, pieData, readWorth, worthNow, readCash, lostMoves, loanStats, PIPES, WORK, JOINT, upgrade, planYears, segments, planSummary, parseFileName, uploadDue, GROUPS, GROUP_NAMES, G, EXCLUDE, LOAN, UNKNOWN, NOCARD, SPOUSE, AUTO_AFTER, isCat, norm, keyOf, keyword, parseDate, parseAmount, detect, extract, isBankSalad, readBankSalad, readLoans,
+  return { INCHECK, catOf, groupOf, inPeriod, addDays, pieData, readWorth, worthNow, readCash, lostMoves, loanStats, PIPES, WORK, JOINT, upgrade, planYears, segments, planSummary, parseFileName, uploadDue, GROUPS, GROUP_NAMES, G, EXCLUDE, LOAN, UNKNOWN, NOCARD, SPOUSE, AUTO_AFTER, isCat, norm, keyOf, keyword, parseDate, parseAmount, detect, extract, isBankSalad, readBankSalad, readLoans,
     fromGeneric, splitDuplicates, buildReview, learn, learnFromReview, commit, typeOf, monthsOf, addMonths, toPeriod, shift, label, fullMonths, summarize, allPeriods, defaultMonth, watchStats, validState, empty, dayDiff };
 });

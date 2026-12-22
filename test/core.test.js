@@ -143,6 +143,13 @@ test('남은 돈의 합계는 항상 수입 − 지출과 같음', () => {
   for (let k = 0; k < 40; k++) {
     const s = C.empty(); s.people[0].real = '홍길순';
     for (let i = 0; i < 60; i++) s.tx.push({ id: nid(), person: rnd(2) ? 'p1' : 'p2', date: '2026-0' + (1 + rnd(9)) + '-15', merchant: rnd(3) ? 'x' : '홍길순', ty: rnd(2) ? '이체' : '지출', cat: cats[rnd(cats.length)], amount: (rnd(2) ? 1 : -1) * (1 + rnd(9) * 1000) });
-    for (const p of ['2026', '2026-Q2', '2026-03', '2026-02-10~2026-05-20']) for (const who of ['', 'p1', 'p2']) { const m = C.summarize(s, p, who); A.equal(m.save + m.debt + m.spouse + m.moved + m.unknown + m.rest, m.net); A.equal(m.income - m.spend, m.net); }
+    for (const p of ['2026', '2026-Q2', '2026-03', '2026-02-10~2026-05-20']) for (const who of ['', 'p1', 'p2']) { const m = C.summarize(s, p, who); A.equal(m.save + m.debt + m.spouse + m.moved + m.unknown + m.rest, m.net); A.equal(m.income - m.spend, m.net); A.equal(m.net - m.moves, m.rest); }
   }
+});
+
+test('용도를 모르는 입금은 수입, 출금은 이동한 돈', () => {
+  const s = C.empty(), a = (cat, amount, ty = '이체', merchant = 'x') => s.tx.push({ id: nid(), person: 'p1', date: '2026-11-05', merchant, ty, cat, amount });
+  a(C.UNKNOWN, 3e5); a(C.UNKNOWN, -1e5); a(C.EXCLUDE, 5e4, '이체', '가나손보 홍길순'); delete s.fixIns; C.upgrade(s);
+  const m = C.summarize(s, '2026-11'); A.equal(m.income, 35e4); A.deepEqual(m.incomeRows.map(r => r.cat), ['기타수입', C.INCHECK]); A.equal(m.unknown, 1e5); A.equal(m.moves, 1e5); A.equal(m.rest, 25e4); A.ok(C.validState(s));
+  s.tx[2].cat = C.EXCLUDE; C.upgrade(s); A.equal(s.tx[2].cat, C.EXCLUDE);
 });
