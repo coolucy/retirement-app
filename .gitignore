@@ -1,0 +1,25 @@
+# 안전장치: 여기 적은 앱 파일 말고는 모두 올라가지 않음 (엑셀, zip, 백업 자료 차단)
+/*
+!/.gitignore
+!/README.md
+!/index.html
+!/style.css
+!/app.js
+!/core.js
+!/zip.js
+!/lock.js
+!/sample.js
+!/sw.js
+!/manifest.webmanifest
+!/icons/
+/icons/*
+!/icons/icon-192.png
+!/icons/icon-512.png
+!/icons/apple-touch-icon.png
+!/lib/
+/lib/*
+!/lib/xlsx.full.min.js
+!/lib/xlsx.LICENSE.txt
+!/test/
+/test/*
+!/test/core.test.js

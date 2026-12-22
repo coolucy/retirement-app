@@ -1,0 +1,392 @@
+(function () {
+  'use strict';
+  const C = Core, $ = q => document.querySelector(q);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const won = n => Math.round(n).toLocaleString('ko-KR').replace(/^-/, '−'), sign = n => (Math.round(n) > 0 ? '+' : '') + won(n);
+  const man = n => Math.abs(n) >= 1e4 ? won(n / 1e4) + '만' : won(n);
+  const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+  const mask = s => String(s).replace(/\d{7,}/g, m => '•••' + m.slice(-4));
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+  /* 저장: 이 브라우저 안의 IndexedDB. 예시와 실제 자료는 칸이 다름 */
+  let dbp;
+  const db = () => dbp || (dbp = new Promise((ok, no) => { const r = indexedDB.open('retirement-app', 1); r.onupgradeneeded = () => r.result.createObjectStore('s'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }));
+  const dbDo = async (mode, f) => { const d = await db(); return new Promise((ok, no) => { const t = d.transaction('s', mode), r = f(t.objectStore('s')); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(t.error); }); };
+  let S = C.empty(), demo = false, view = 'home';
+  const ui = { person: '', type: 'm', period: null, open: null, q: '', cat: '', month: '', limit: 200 };
+  let up = null, busy = false;
+  async function save() {
+    try { await dbDo('readwrite', s => s.put(S, demo ? 'demo' : 'real')); return true; }
+    catch (e) { toast('저장하지 못했습니다. 설정에서 백업 파일을 먼저 받아 주세요. (' + (e && e.name) + ')', 9000); return false; }
+  }
+  let tt; function toast(m, ms) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => t.hidden = true, ms || 4000); }
+  const pname = id => (S.people.find(p => p.id === id) || { name: '?' }).name;
+  const opts = (sel, extra) => (extra || '') + Object.keys(C.GROUPS).map(g => `<optgroup label="${C.GROUP_NAMES[g]}">${C.GROUPS[g].map(c => `<option${c === sel ? ' selected' : ''}>${esc(c)}</option>`).join('')}</optgroup>`).join('');
+  const loanOpt = sel => `<option${sel === C.LOAN ? ' selected' : ''}>${C.LOAN}</option>`;
+  const seg = (act, list, cur) => `<div class="seg">${list.map(([v, l]) => `<button data-act="${act}" data-v="${esc(v)}" aria-pressed="${v === cur}">${esc(l)}</button>`).join('')}</div>`;
+
+  /* ---------- 요약 ---------- */
+  const VERDICT = { ok: ['', '평소 수준'], watch: ['watch', '조금 늘어남'], over: ['over', '많이 늘어남'], protected: ['', '절약 대상 아님'], none: ['', '비교 자료 없음'] };
+  function home() {
+    if (!S.tx.length) return `<section><h2>은행·카드 내역을 올리면 시작됩니다</h2><p>뱅크샐러드에서 받은 zip 파일을 그대로 올릴 수 있습니다. 내역은 이 컴퓨터의 브라우저 안에만 저장됩니다.</p>
+      <div class="row" style="margin-top:14px"><button class="btn main" data-act="view" data-v="upload">내역 올리기</button>${demo ? '' : '<button class="btn" data-act="demo">예시로 먼저 보기</button>'}<button class="btn" data-act="view" data-v="settings">이름·백업 설정</button></div></section>`;
+    if (!ui.period) ui.period = C.toPeriod(C.defaultMonth(S) || today().slice(0, 7), ui.type);
+    const s = C.summarize(S, ui.period, ui.person), P = ui.person ? S.people.filter(p => p.id === ui.person) : S.people, many = P.length > 1;
+    const has = id => S.tx.some(t => t.person === id), noFile = S.people.filter(p => !has(p.id));
+    const alerts = S.loans.filter(l => l.due && C.dayDiff(l.due, today()) <= 120).map(l => {
+      const d = C.dayDiff(l.due, today()); return `<div class="note"><b>대출 만기 ${d >= 0 ? d + '일 남음' : '지남'}</b> ${esc(l.bank)} ${man(l.balance)}원, ${esc(l.due)}. 연장이나 상환 계획을 은행에 확인하세요.</div>`; }).join('');
+    const ps = C.allPeriods(S, ui.type), list = ps.includes(ui.period) ? ps : [...ps, ui.period].sort();
+    const flow = [['저축·투자', s.save, s.saveRows.map(r => `${r.cat} ${man(r.total)}`).join(', ')], ['대출 원금 상환', s.debt, ''],
+      ['부부간 이체', s.spouse, !ui.person && s.spouse && noFile.length ? `${noFile.map(p => p.name).join(', ')} 내역을 올리면 실제 쓴 곳이 나옵니다` : ''],
+      ['확인이 필요한 이체', s.unknown, s.unknown ? '전체 내역에서 분류를 정해 주세요' : ''], [s.rest >= 0 ? '통장에 남은 돈' : '통장에서 줄어든 돈', Math.abs(s.rest), '']].filter((r, i) => i === 4 || Math.round(r[1]));
+    const head = P.map(p => `<th class="n">${esc(p.name)}</th>`).join(''), cells = r => many ? P.map(p => `<td class="n">${r.by[p.id] ? won(r.by[p.id]) : '–'}</td>`).join('') : '';
+    const foot = k => many ? P.map(p => `<td class="n">${won((s.by[p.id] || {})[k] || 0)}</td>`).join('') : '';
+    const cols = (ui.type === 'm' ? 4 : 5) + (many ? P.length : 0);
+    const watch = S.watch.map(w => ({ w, x: C.watchStats(S, w, ui.period, ui.person), months: C.monthsOf(ui.period).length }));
+    const cut = s.rows.filter(r => r.verdict === 'over' || r.verdict === 'watch').sort((a, b) => b.diff - a.diff);
+    const due = demo ? '' : C.uploadDue(S, today()).map(x => `<div class="note row between"><span><b>${esc(x.p.name)}의 내역을 올릴 때가 됐습니다.</b> 마지막은 ${x.last}, ${x.days}일 전입니다.${x.days > 120 ? ' 카드사에 따라 최근 6개월만 조회되니 서둘러 주세요.' : ''}</span><button class="btn small" data-act="view" data-v="upload">올리기</button></div>`).join('');
+    return `${alerts}${due}
+    <div class="row between"><div class="row">${seg('type', [['m', '월'], ['q', '분기'], ['y', '연']], ui.type)}
+      <div class="row" style="gap:4px"><button class="btn" data-act="move" data-v="-1" aria-label="이전 기간">◀</button><select data-ch="period" aria-label="기간">${list.map(p => `<option value="${p}"${p === ui.period ? ' selected' : ''}>${C.label(p)}</option>`).join('')}</select><button class="btn" data-act="move" data-v="1" aria-label="다음 기간">▶</button></div></div>
+      <div class="row">${seg('person', [['', '부부 합산'], ...S.people.map(p => [p.id, p.name])], ui.person)}<button class="btn" data-act="excel">엑셀로 저장</button></div></div>
+    <section><dl class="big" style="margin:0"><div><dt>총수입</dt><dd>${won(s.income)}원</dd></div><div><dt>총지출</dt><dd>${won(s.spend)}원</dd></div><div class="net"><dt>${s.net >= 0 ? '수입이 더 많음' : '지출이 더 많음'}</dt><dd class="${s.net >= 0 ? 'plus' : 'minus'}">${sign(s.net)}원</dd></div></dl>
+      <p class="sub" style="margin-top:10px">${s.last ? `${esc(s.last)}까지의 내역` : '이 기간의 내역이 없습니다'}${s.partial && s.last ? '. 아직 다 채워지지 않은 달이 있습니다' : ''}${!ui.person && noFile.length ? `. ${esc(noFile.map(p => p.name).join(', '))} 내역은 아직 없습니다` : ''}</p></section>
+    <section><h2>남은 돈이 간 곳</h2><div class="scroll"><table><tbody>${flow.map((r, i) => `<tr${i === flow.length - 1 ? ' class="sum"' : ''}><td>${r[0]}</td><td class="n">${won(r[1])}원</td><td class="sub">${esc(r[2])}</td></tr>`).join('')}</tbody></table></div></section>
+    <section><h2>지출</h2><p class="sub">${s.nBase ? (ui.type === 'm' ? `평소는 직전 ${s.nBase}개월 평균` : `평소는 ${C.label(C.shift(ui.period, -1))}의 한 달 평균(${s.nBase}개월)`) + '입니다. 항목을 누르면 어디에 썼는지 나옵니다.' : '항목을 누르면 어디에 썼는지 나옵니다. 비교할 지난 자료가 쌓이면 평소와 비교해 드립니다.'}</p>
+      <div class="scroll"><table><thead><tr><th>항목</th>${many ? head : ''}<th class="n">합계</th>${ui.type === 'm' ? '' : '<th class="n">한 달 평균</th>'}<th class="n">평소와 차이</th><th>판단</th></tr></thead><tbody>
+      ${s.rows.map(r => { const v = VERDICT[r.verdict]; return `<tr><td><button class="link" data-act="open" data-v="${esc(r.cat)}" aria-expanded="${ui.open === r.cat}">${esc(r.cat)}</button></td>${cells(r)}<td class="n"><b>${won(r.total)}</b></td>${ui.type === 'm' ? '' : `<td class="n">${r.avg == null ? '–' : won(r.avg)}</td>`}<td class="n">${r.diff == null ? '–' : sign(r.diff)}</td><td><span class="tag ${v[0]}">${r.top ? '절약 1순위' : v[1]}</span></td></tr>${ui.open === r.cat ? `<tr class="detail"><td colspan="${cols}">${drill(s, r.cat)}</td></tr>` : ''}`; }).join('') || `<tr><td colspan="${cols}">지출이 없습니다.</td></tr>`}
+      </tbody><tfoot><tr><td>합계</td>${foot('spend')}<td class="n">${won(s.spend)}</td><td colspan="${ui.type === 'm' ? 2 : 3}"></td></tr></tfoot></table></div></section>
+    <section><h2>아낄 수 있는 곳</h2>${cut.length ? `<p>평소 수준으로만 돌아가도 <b>한 달에 약 ${won(s.saving)}원</b>을 아낄 수 있습니다: ${cut.slice(0, 3).map(r => `${esc(r.cat)} ${won(r.diff)}원`).join(', ')}</p>` : `<p>${s.nBase && s.nFull ? '평소보다 눈에 띄게 늘어난 항목이 없습니다.' : '비교할 자료가 부족해 아직 판단하지 않았습니다.'}</p>`}
+      ${watch.length ? `<div class="scroll" style="margin-top:10px"><table><thead><tr><th>줄이고 싶은 지출</th><th class="n">${C.label(ui.period)}</th><th class="n">${ui.period.slice(0, 4)}년 합계</th><th class="n">최근 12개월</th><th class="n">한 달 한도</th><th></th></tr></thead><tbody>${watch.map(({ w, x, months }) => `<tr><td>${esc(w.name)}</td><td class="n">${won(x.period)} (${x.n}번)</td><td class="n">${won(x.year)}</td><td class="n">${won(x.last12)}</td><td class="n">${w.limit ? won(w.limit) : '정하지 않음'}</td><td>${w.limit ? (x.period > w.limit * months ? `<span class="tag over">${won(x.period - w.limit * months)}원 넘음</span>` : '<span class="tag">한도 안</span>') : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
+      <button class="btn small" data-act="view" data-v="rules" style="margin-top:12px">줄이고 싶은 지출 관리</button></section>
+    <section><h2>수입</h2><div class="scroll"><table><thead><tr><th>항목</th>${many ? head : ''}<th class="n">합계</th></tr></thead><tbody>${s.incomeRows.map(r => `<tr><td>${esc(r.cat)}</td>${cells(r)}<td class="n"><b>${won(r.total)}</b></td></tr>`).join('') || `<tr><td colspan="${cols}">수입이 없습니다.</td></tr>`}</tbody><tfoot><tr><td>합계</td>${foot('income')}<td class="n">${won(s.income)}</td></tr></tfoot></table></div></section>
+    ${trend()}`;
+  }
+  function drill(s, cat) {
+    const m = {}; for (const t of s.txs) if (t.cat === cat) { const k = C.norm(t.merchant), o = m[k] || (m[k] = { name: t.merchant, sub: t.sub, n: 0, v: 0 }); o.n++; o.v -= t.amount; }
+    const a = Object.values(m).sort((x, y) => y.v - x.v);
+    return `<table><tbody>${a.slice(0, 12).map(o => `<tr><td>${esc(mask(o.name))}</td><td>${esc(o.sub || '')}</td><td class="n">${o.n}번</td><td class="n">${won(o.v)}원</td></tr>`).join('')}</tbody></table>${a.length > 12 ? `<p>그 밖에 ${a.length - 12}곳, ${won(a.slice(12).reduce((x, o) => x + o.v, 0))}원</p>` : ''}<button class="btn small" data-act="seecat" data-v="${esc(cat)}">건별로 보기</button>`;
+  }
+  function trendData() {
+    const ps = C.allPeriods(S, ui.type), end = ps.length && ps[ps.length - 1] > ui.period ? ps[ps.length - 1] : ui.period;
+    const n = { m: 12, q: 8, y: 5 }[ui.type], a = []; for (let i = n - 1; i >= 0; i--) a.push(C.shift(end, -i));
+    while (a.length > 1 && a[0] < ps[0]) a.shift();
+    return a.map(p => ({ p, s: C.summarize(S, p, ui.person) }));
+  }
+  function trend() {
+    const d = trendData(), W = 1000, H = 260, L = 62, B = 34, T = 10, max = Math.max(1, ...d.map(x => Math.max(x.s.income, x.s.spend)));
+    const pow = 10 ** Math.floor(Math.log10(max / 4)), st = [1, 2, 2.5, 5, 10].map(k => k * pow).find(k => k * 4 >= max), top = st * 4;
+    const y = v => T + (H - T - B) * (1 - Math.max(0, v) / top), band = (W - L) / d.length, bw = Math.min(24, band * 0.3);
+    const bar = (x, v, c) => { const h = y(0) - y(v), r = Math.min(4, h); return h < 0.5 ? '' : `<path fill="${c}" d="M${x},${y(0)}v${-(h - r)}q0,${-r} ${r},${-r}h${bw - 2 * r}q${r},0 ${r},${r}v${h - r}z"/>`; };
+    const short = p => ui.type === 'm' ? +p.slice(5) + '월' : ui.type === 'q' ? `${p.slice(2, 4)}년 ${p[6]}분기` : p + '년';
+    return `<section><div class="row between"><h2>수입과 지출 흐름</h2><div class="legend"><span><i style="background:var(--in)"></i>수입</span><span><i style="background:var(--out)"></i>지출</span></div></div>
+    <div class="scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:620px;display:block" role="img" aria-label="기간별 수입과 지출 막대그래프. 아래 표에 같은 값이 있습니다.">
+    ${[0, 1, 2, 3, 4].map(i => `<line x1="${L}" x2="${W}" y1="${y(st * i)}" y2="${y(st * i)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(st * i) + 4}" text-anchor="end">${st * i ? man(st * i) : 0}</text>`).join('')}
+    ${d.map((x, i) => { const c = L + band * (i + 0.5); return bar(c - bw - 1, x.s.income, 'var(--in)') + bar(c + 1, x.s.spend, 'var(--out)') + `<text x="${c}" y="${H - 12}" text-anchor="middle">${short(x.p)}</text><rect class="hit" tabindex="0" x="${L + band * i}" y="0" width="${band}" height="${H - B}" data-tip="${esc(`${C.label(x.p)}\n수입 ${won(x.s.income)}원\n지출 ${won(x.s.spend)}원\n차이 ${sign(x.s.net)}원`)}"/>`; }).join('')}</svg></div>
+    <div class="scroll"><table><thead><tr><th>기간</th><th class="n">수입</th><th class="n">지출</th><th class="n">플러스/마이너스</th><th class="n">저축·투자</th></tr></thead><tbody>${d.slice().reverse().map(x => `<tr><td>${C.label(x.p)}${x.s.partial ? ' <span class="sub">일부</span>' : ''}</td><td class="n">${won(x.s.income)}</td><td class="n">${won(x.s.spend)}</td><td class="n ${x.s.net >= 0 ? 'plus' : 'minus'}">${sign(x.s.net)}</td><td class="n">${won(x.s.save)}</td></tr>`).join('')}</tbody></table></div></section>`;
+  }
+
+  /* ---------- 은퇴 준비 ---------- */
+  const HINT = { '국민연금': '국민연금공단 홈페이지나 앱의 예상연금 조회', '퇴직연금': '금융감독원 통합연금포털 또는 가입한 금융사', '개인연금': '금융감독원 통합연금포털 또는 가입한 금융사', '주택연금': '한국주택금융공사 예상연금 조회', '배당주·배당 ETF': '증권사 앱의 최근 1년 배당 내역 ÷ 12', '리츠·채권': '증권사 앱의 최근 1년 분배금·이자 ÷ 12', '근로·사업소득': '올린 내역의 월평균' };
+  const owner = id => id === C.JOINT ? '공동' : pname(id);
+  const span = p => `${p.start}세부터 ${p.end == null ? '평생' : p.end + '세까지'}`;
+  function recent() { // 최근 12개월 가운데 다 채워진 달만
+    const m = [...C.fullMonths(S.tx)].slice(-12), set = new Set(m), sum = f => m.length ? S.tx.filter(t => set.has(t.date.slice(0, 7)) && f(t)).reduce((a, t) => a + t.amount, 0) / m.length : 0;
+    return { n: m.length, spend: -sum(t => C.G[t.cat] === 'spend'), must: -sum(t => ['식비', '생활', '교통', '자동차', '주거/통신', '의료/건강', '보험', '금융/세금', '대출이자'].includes(t.cat)), work: id => sum(t => t.person === id && ['근로소득', '사업소득'].includes(t.cat)), pension: -sum(t => t.cat === '개인연금') };
+  }
+  function planView() {
+    const year = +today().slice(0, 4), r = C.planSummary(S, year), P = S.people, rc = recent(), L = S.plan.living, me = P[0];
+    const noFile = P.filter(p => !S.tx.some(t => t.person === p.id));
+    const owners = [...P.map(p => p.id), C.JOINT], at = r.ref || r.years.find(y => y.age >= 75);
+    const head = r.need.length ? `<section><h2>점수를 내려면 더 필요합니다</h2><p>${r.need.map(esc).join(', ')}</p><p class="sub">아래에서 입력하면 바로 계산합니다.</p></section>`
+      : `<section><dl class="big" style="margin:0"><div><dt>${r.missing.length ? '임시 점수' : '통합 점수'}</dt><dd>${r.score}점 / 100점</dd></div><div><dt>목표 생활비</dt><dd>${won(L)}원</dd></div><div class="net"><dt>${r.worst ? `가장 부족할 때 (${esc(me.name)} ${r.worst.age}세)` : '일을 그만둔 뒤'}</dt><dd class="${r.worst ? 'minus' : 'plus'}">${r.worst ? `월 ${won(r.worst.gap)}원` : '부족하지 않음'}</dd></div></dl>
+      ${r.worst ? `<p style="margin-top:12px">일을 그만둔 뒤 ${r.shortYears}년 동안 생활비가 모자랍니다. 모두 메우려면 목돈으로 약 <b>${man(r.lump)}원</b>이 필요합니다.</p>` : ''}${r.missing.length ? `<p class="sub">아직 입력하지 않은 소득: ${r.missing.join(', ')}. 입력하면 점수가 달라집니다.</p>` : ''}
+      <div class="scroll" style="margin-top:10px"><table><thead><tr><th>기준</th><th class="n">점수</th><th>보는 것</th></tr></thead><tbody>${r.parts.map(p => `<tr><td>${p.name}</td><td class="n"><b>${p.score}</b> / ${p.max}</td><td class="sub">${esc(p.why)}</td></tr>`).join('')}</tbody></table></div><p class="sub">배점은 공인 기준이 아니라 이 앱이 정한 것입니다. 두 분 모두 생존하고 물가와 투자 수익은 변하지 않는다고 보고 계산합니다.</p></section>`;
+    return `${head}
+    <section><h2>소득원 7가지</h2><p class="sub">세금과 건강보험료를 뺀, 지금 물가 기준의 한 달 금액으로 적으세요. 주택연금처럼 나눌 수 없는 것은 공동으로 넣으면 합계에 한 번만 들어갑니다.</p>
+      <div class="scroll"><table><thead><tr><th>소득원</th>${owners.map(o => `<th class="n">${esc(owner(o))}</th>`).join('')}<th class="n">합계</th><th class="n">${at ? `${at.age}세 생활비 중` : '생활비 중'}</th><th></th></tr></thead><tbody>
+      ${C.PIPES.map(k => { const a = S.pipes.filter(p => p.kind === k), v = o => a.filter(p => p.owner === o).reduce((x, p) => x + p.monthly, 0), skip = S.plan.skip.includes(k);
+        return `<tr><td>${k}</td>${owners.map(o => `<td class="n">${v(o) ? won(v(o)) : '–'}</td>`).join('')}<td class="n"><b>${a.length ? won(a.reduce((x, p) => x + p.monthly, 0)) : '–'}</b></td><td class="n">${at && L && a.length ? Math.round((at.by[k] || 0) / L * 100) + '%' : '–'}</td><td>${a.length ? '' : skip ? `<span class="tag">해당 없음</span> <button class="btn small" data-act="skip" data-v="${esc(k)}">되돌리기</button>` : `<span class="tag watch">입력 필요</span> <button class="btn small" data-act="skip" data-v="${esc(k)}">해당 없음</button>`}</td></tr>`; }).join('')}</tbody></table></div>
+      ${S.pipes.length ? `<details open><summary>입력한 소득 ${S.pipes.length}개</summary><div class="scroll"><table><tbody>${S.pipes.map(p => `<tr><td>${p.kind}${p.name ? `<div class="sub">${esc(p.name)}</div>` : ''}</td><td>${esc(owner(p.owner))}</td><td class="n">월 ${won(p.monthly)}원</td><td>${span(p)}</td><td class="n"><button class="btn small" data-act="editpipe" data-v="${esc(p.id)}">고치기</button> <button class="btn small" data-act="delpipe" data-v="${esc(p.id)}">삭제</button></td></tr>`).join('')}</tbody></table></div></details>` : ''}
+      ${pipeForm(rc)}</section>
+    <section><h2>기본 정보</h2>${rc.n ? `<p class="sub">최근 ${rc.n}개월 평균 지출은 월 ${won(rc.spend)}원, 그중 식비·주거·의료처럼 꼭 필요한 지출은 월 ${won(rc.must)}원입니다.${noFile.length ? ` ${esc(noFile.map(p => p.name).join(', '))} 내역이 없어 실제보다 적을 수 있습니다.` : ''}</p>` : ''}
+      <form data-form="plan" class="row" style="align-items:end;margin-top:10px">${P.map(p => `<label class="f">${esc(p.name)} 태어난 해<input name="b_${p.id}" value="${p.birth || ''}" inputmode="numeric" size="6" placeholder="예: 1970"></label>`).join('')}
+      ${[['living', '은퇴 후 한 달 생활비(원)', rc.spend], ['essential', '그중 꼭 필요한 금액(원)', rc.must], ['cash', '비상금(원)', 0]].map(([k, l, h]) => `<label class="f">${l}<input name="${k}" value="${S.plan[k] || ''}" inputmode="numeric" size="13" placeholder="${h > 0 ? '참고: ' + won(Math.ceil(h / 1e4) * 1e4) : ''}"></label>`).join('')}<button class="btn main">저장</button></form></section>
+    ${r.years.length && S.pipes.length ? future(r) : ''}`;
+  }
+  function pipeForm(rc) {
+    const e = S.pipes.find(p => p.id === ui.edit) || {}, k = e.kind || ui.kind || C.PIPES[0], work = k === C.WORK && rc.n ? S.people.map(p => [p, rc.work(p.id)]).filter(x => x[1] > 0) : [];
+    return `<h3 style="margin-top:18px">${e.id ? '소득 고치기' : '소득 추가'}</h3><form data-form="pipe" class="row" style="align-items:end;margin-top:8px"><label class="f">소득원<select name="kind" data-kind>${C.PIPES.map(x => `<option${x === k ? ' selected' : ''}>${x}</option>`).join('')}</select></label>
+    <label class="f">누구<select name="owner">${[...S.people.map(p => p.id), C.JOINT].map(o => `<option value="${o}"${o === (e.owner || (k === '주택연금' ? C.JOINT : 'p1')) ? ' selected' : ''}>${esc(owner(o))}</option>`).join('')}</select></label>
+    <label class="f">한 달 금액(원)<input name="monthly" required inputmode="numeric" size="12" value="${e.monthly || ''}"></label><label class="f">받기 시작하는 나이<input name="start" required type="number" min="19" max="100" value="${e.start == null ? '' : e.start}" style="width:110px"></label>
+    <label class="f">끝나는 나이<input name="end" type="number" min="19" max="120" value="${e.end == null ? '' : e.end}" placeholder="비우면 평생" style="width:130px"></label><label class="f">메모<input name="name" maxlength="40" size="12" value="${esc(e.name || '')}"></label>
+    <button class="btn main">${e.id ? '고친 내용 저장' : '추가'}</button>${e.id ? '<button type="button" class="btn" data-act="editpipe" data-v="">취소</button>' : ''}</form>
+    <p class="sub">${k} 금액 확인: ${HINT[k]}${work.length ? '. ' + work.map(([p, v]) => `${esc(p.name)} 월 ${won(v)}원`).join(', ') : ''}${k === '개인연금' && rc.pension > 0 ? `. 지금 월 ${won(rc.pension)}원씩 붓고 있습니다` : ''}${k === C.WORK || k === '주택연금' ? '' : '. 공동 소득의 나이는 첫 번째 사람 기준입니다'}</p>`;
+  }
+  function future(r) {
+    const d = r.years, W = 1000, H = 280, X = 62, B = 34, T = 14, L = S.plan.living, max = Math.max(1, L, ...d.map(y => y.total)), pow = 10 ** Math.floor(Math.log10(max / 4)), st = [1, 2, 2.5, 5, 10].map(k => k * pow).find(k => k * 4 >= max), top = st * 4;
+    const y = v => T + (H - T - B) * (1 - v / top), band = (W - X) / d.length, bw = Math.min(24, band - 2), used = C.PIPES.map((k, i) => [k, i]).filter(([k]) => S.pipes.some(p => p.kind === k)), me = S.people[0].name;
+    return `<section><h2>나이별 소득</h2><p class="sub">${esc(me)} 나이 기준입니다. 점선은 목표 생활비입니다.</p><div class="legend">${used.map(([k, i]) => `<span><i style="background:var(--k${i})"></i>${k}</span>`).join('')}</div>
+    <div class="scroll"><svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:620px;display:block" role="img" aria-label="나이별 소득 누적 막대그래프. 아래 표에 구간별 값이 있습니다.">${[0, 1, 2, 3, 4].map(i => `<line x1="${X}" x2="${W}" y1="${y(st * i)}" y2="${y(st * i)}" stroke="var(--line)"/><text x="${X - 8}" y="${y(st * i) + 4}" text-anchor="end">${st * i ? man(st * i) : 0}</text>`).join('')}
+    ${d.map((x, i) => { let v = 0; const c = X + band * (i + 0.5); return used.map(([k, j]) => { const a = x.by[k] || 0; if (!a) return ''; const y1 = y(v + a), h = y(v) - y1 - (v ? 2 : 0); v += a; return `<rect x="${c - bw / 2}" y="${y1}" width="${bw}" height="${Math.max(1, h)}" fill="var(--k${j})"/>`; }).join('') + (x.age % 5 === 0 ? `<text x="${c}" y="${H - 12}" text-anchor="middle">${x.age}세</text>` : '') + `<rect class="hit" tabindex="0" x="${X + band * i}" y="0" width="${band}" height="${H - B}" data-tip="${esc(`${x.year}년, ${x.age}세\n${used.filter(([k]) => x.by[k]).map(([k]) => `${k} ${won(x.by[k])}원`).join('\n')}\n합계 ${won(x.total)}원${L ? `\n생활비와 차이 ${sign(x.gap)}원` : ''}`)}"/>`; }).join('')}
+    ${L ? `<line x1="${X}" x2="${W}" y1="${y(L)}" y2="${y(L)}" stroke="var(--sub)" stroke-width="1.5" stroke-dasharray="6 4" pointer-events="none"/><text x="${W}" y="${y(L) - 6}" text-anchor="end">생활비 ${man(L)}</text>` : ''}</svg></div>
+    <div class="scroll"><table><thead><tr><th>${esc(me)} 나이</th><th>들어오는 소득</th><th class="n">월 합계</th><th class="n">생활비와 차이</th></tr></thead><tbody>${r.segs.map(g => `<tr><td style="white-space:nowrap">${g.from.age === g.to.age ? g.from.age : g.from.age + '~' + g.to.age}세</td><td>${Object.keys(g.from.by).join(', ') || '없음'}</td><td class="n">${won(g.from.total)}</td><td class="n ${L ? g.from.gap >= 0 ? 'plus' : 'minus' : ''}">${L ? sign(g.from.gap) : '–'}</td></tr>`).join('')}</tbody></table></div></section>`;
+  }
+
+  /* ---------- 올리기와 검수 ---------- */
+  function upload() {
+    if (up && up.step === 'map') return mapView();
+    if (up && up.step === 'review') return reviewView();
+    return `<section><h2>내역 올리기</h2><p>뱅크샐러드 zip 또는 엑셀, 카드사·은행 엑셀과 CSV를 읽습니다. 매달 1년 치를 올려도 새 내역만 추가합니다.</p>
+    <form data-form="file" style="display:grid;gap:14px;margin-top:14px"><div class="row"><label class="f">누구의 내역인가요? (필수)<select name="person" data-who required><option value="">선택하세요</option>${S.people.map(p => `<option value="${p.id}">${esc(p.name)}${p.real ? ` (${esc(p.real)})` : ''}</option>`).join('')}<option value="new">새 사람 추가</option></select></label>
+    <label class="f" id="realbox" hidden>통장 실명 (필수)<input name="real" maxlength="20" size="12" autocomplete="off"></label>
+    <label class="f">zip 비밀번호 (있을 때만)<input type="password" name="pw" autocomplete="off"></label></div>
+    <div class="drop"><p>파일을 여기에 끌어다 놓거나 선택하세요</p><input type="file" name="file" accept=".zip,.xlsx,.xls,.csv" aria-label="내역 파일" data-file></div><p id="fileinfo" role="status" hidden></p>
+    <div><button class="btn main"${busy ? ' disabled' : ''}>${busy ? '읽는 중' : '읽고 검수하기'}</button></div></form><p class="sub">비밀번호는 저장하지 않습니다. 파일은 인터넷으로 보내지 않습니다.</p></section>
+    ${S.files.length ? `<section><h2>올린 파일</h2><div class="scroll"><table><thead><tr><th>누구</th><th>내역 기간</th><th>파일</th><th>올린 날</th></tr></thead><tbody>${S.files.slice().reverse().slice(0, 12).map(f => `<tr><td>${esc(pname(f.person))}</td><td>${esc(f.from)} ~ ${esc(f.to)}</td><td>${esc(f.name)}</td><td>${esc(f.at)}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
+    <section><h2>직접 입력</h2><p class="sub">파일에 없는 소득이나 현금 지출을 넣습니다.</p><form data-form="manual" class="row" style="align-items:end;margin-top:10px">
+    <label class="f">사람<select name="person">${S.people.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><label class="f">날짜<input type="date" name="date" required value="${today()}"></label>
+    <label class="f">분류<select name="cat">${opts('근로소득')}</select></label><label class="f">내용<input name="merchant" required maxlength="60" size="14"></label><label class="f">금액(원)<input name="amount" required inputmode="numeric" size="10"></label>
+    <label class="f">몇 달 반복<input type="number" name="n" min="1" max="24" value="1" style="width:90px"></label><button class="btn">추가</button></form></section>`;
+  }
+  function fileChosen() { // 파일 이름에서 사람과 기간을 읽어 채움
+    const f = $('[data-file]').files[0], box = $('#fileinfo'), sel = $('[data-who]'); if (!f) return;
+    const i = C.parseFileName(f.name), p = i.name && S.people.find(x => x.real && C.norm(x.real) === C.norm(i.name)); box.hidden = false;
+    sel.value = p ? p.id : ''; whoChanged(); $('[name=real]').value = i.name;
+    box.innerHTML = (p ? `파일 이름에서 <b>${esc(i.name)}</b>님의 내역으로 확인했습니다.` : i.name ? `<b>${esc(i.name)}</b>님은 처음입니다. 누구인지 위에서 골라 주세요.` : '파일 이름에 사람 이름이 없습니다. 누구의 내역인지 위에서 골라 주세요.') + (i.from ? ` 기간은 ${i.from} ~ ${i.to}입니다.` : ' 기간은 내역을 읽은 뒤 확인을 받겠습니다.');
+  }
+  function whoChanged() { const v = $('[data-who]').value, p = S.people.find(x => x.id === v), need = !!v && !(p && p.real), b = $('#realbox'); b.hidden = !need; b.querySelector('input').required = need; }
+  const ERR = { NEED_PW: 'zip 비밀번호를 입력해 주세요.', WRONG_PW: '비밀번호가 맞지 않습니다. 다시 입력해 주세요.', AES: '이 zip의 암호 방식은 아직 열 수 없습니다. 압축을 푼 엑셀 파일을 올려 주세요.', BAD: '파일이 손상되었거나 zip 형식이 아닙니다.', BIG: '파일이 너무 큽니다.', NOFILE: 'zip 안에 엑셀 파일이 없습니다.', LOCKED: '엑셀 자체에 비밀번호가 걸려 있습니다. 엑셀에서 암호를 푼 복사본을 올려 주세요.' };
+  function readBook(u) {
+    if (u[0] === 0x50 || u[0] === 0xD0) return XLSX.read(u, { type: 'array', raw: true });
+    let s; try { s = new TextDecoder('utf-8', { fatal: true }).decode(u); } catch { s = new TextDecoder('euc-kr').decode(u); }
+    return XLSX.read(s.replace(/^\uFEFF/, ''), { type: 'string', raw: true });
+  }
+  async function readFile(f, person, pw, real) {
+    const buf = await f.arrayBuffer(); let u = new Uint8Array(buf);
+    if (/\.zip$/i.test(f.name)) { const e = Zip.list(buf).find(x => /\.(xlsx?|csv)$/i.test(x.name)); if (!e) throw { code: 'NOFILE' }; u = await Zip.read(buf, e, pw); }
+    let wb; try { wb = readBook(u); } catch (e) { throw /password|encrypt/i.test(e && e.message) ? { code: 'LOCKED' } : e; }
+    const before = JSON.stringify(S.people), info = C.parseFileName(f.name);
+    if (person === 'new') { person = 'p' + newId(); S.people.push({ id: person, name: real, real }); } else if (real) S.people.find(p => p.id === person).real = real;
+    const rows = n => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }), all = wb.SheetNames.map(rows);
+    const bs = all.find(C.isBankSalad); up = { person, file: f.name, info, before };
+    if (bs) { const st = all.find(r => r.some(x => x.includes('대출잔액'))); const r = C.readBankSalad(bs); return review({ ...r, src: 'bs', loans: C.readLoans(st || []), hasStatus: !!st }); }
+    let best = null; for (const r of all) { const d = C.detect(r); if (!best || d.score > best.d.score) best = { r, d }; }
+    if (!best || !best.r.length) { S.people = JSON.parse(before); throw { code: 'BAD' }; }
+    Object.assign(up, { step: 'map', rows: best.r, header: best.d.header, map: best.d.map });
+  }
+  function mapView() {
+    const h = up.rows[up.header] || [], sel = (k, l, opt) => `<label class="f">${l}<select data-map="${k}">${opt ? '<option value="-1">없음</option>' : '<option value="-1">선택하세요</option>'}${h.map((c, i) => String(c).trim() ? `<option value="${i}"${up.map[k] === i ? ' selected' : ''}>${esc(String(c).slice(0, 30))}</option>` : '').join('')}</select></label>`;
+    return `<section><h2>어느 칸인지 확인해 주세요</h2><p>${esc(up.file)} 파일을 ${esc(pname(up.person))}의 내역으로 읽습니다.</p><div class="row" style="margin:12px 0"><label class="f">제목 줄<select data-map="header">${up.rows.slice(0, 40).map((r, i) => `<option value="${i}"${i === up.header ? ' selected' : ''}>${i + 1}번째 줄</option>`).join('')}</select></label>${sel('date', '날짜')}${sel('merchant', '사용처')}${sel('amount', '쓴 금액')}${sel('category', '분류', 1)}${sel('status', '취소 표시', 1)}</div>
+    <div class="scroll"><table><tbody>${up.rows.slice(up.header, up.header + 5).map((r, i) => `<tr>${h.map((_, j) => i ? `<td>${esc(mask(r[j]))}</td>` : `<th>${esc(r[j])}</th>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <div class="row" style="margin-top:14px"><button class="btn main" data-act="mapok">이대로 검수하기</button><button class="btn" data-act="cancelup">취소</button></div></section>`;
+  }
+  function review(r) {
+    const { fresh, dups } = C.splitDuplicates(r.items, up.person, S.tx, r.src), dates = fresh.map(t => t.date).sort();
+    const groups = C.buildReview(fresh, { rules: S.rules, people: S.people, person: up.person, loans: r.loans || [] });
+    // 카드사 파일을 올리면 '내역 없음'으로 잡아 둔 카드대금과 겹침
+    const bills = r.src === 'card' && dates.length ? S.tx.filter(t => t.person === up.person && t.cat === C.NOCARD && C.dayDiff(t.date, dates[0]) >= 0 && C.dayDiff(t.date, dates[dates.length - 1]) <= 60) : [];
+    const span = r.items.map(t => t.date).sort(), f = up.info;
+    up = { ...up, step: 'review', from: f.from || span[0] || '', to: f.to || span[span.length - 1] || '', out: f.from ? r.items.filter(t => t.date < f.from || t.date > f.to).length : 0, src: r.src, groups, dups, unread: r.unread, deposits: r.deposits || 0, loans: r.loans || [], hasStatus: r.hasStatus, bills: bills.map(t => t.id), billsOn: true, open: {} };
+  }
+  const gname = g => esc(mask(g.merchant)) + (g.items.length > 1 ? ` <span class="sub">${g.items.length}건</span>` : '');
+  function reviewRow(g, i) {
+    return `<tr><td class="w"><button class="link" data-act="gopen" data-v="${i}" aria-expanded="${!!up.open[i]}">${gname(g)}</button></td><td class="n">${sign(g.total)}원</td><td class="w sub">${esc(g.from || '')}</td><td class="w"><select data-group="${i}" aria-label="${esc(g.merchant)} 분류">${opts(g.cat, loanOpt(g.cat))}</select></td><td class="w sub">${esc(g.why)}</td><td class="w">${g.special ? '' : `<label><input type="checkbox" data-always="${i}"${g.always ? ' checked' : ''}> 다음부터 묻지 않기</label>`}</td></tr>
+    ${up.open[i] ? `<tr class="detail"><td colspan="6" class="w">${g.items.slice(0, 60).map(t => `${esc(t.date)} ${esc(t.time.slice(0, 5))} ${esc(mask(t.merchant))} <b>${sign(t.amount)}원</b> ${esc(t.pay)}${t.memo ? ` (메모: ${esc(t.memo)})` : ''}`).join('<br>')}</td></tr>` : ''}`;
+  }
+  function reviewView() {
+    const G = up.groups.map((g, i) => [g, i]), cnt = a => a.reduce((s, [g]) => s + g.items.length, 0);
+    const ask = G.filter(([g]) => g.ask), big = ask.filter(([g]) => Math.abs(g.total) >= 30000), small = ask.filter(([g]) => Math.abs(g.total) < 30000), auto = G.filter(([g]) => !g.ask);
+    const table = a => `<div class="scroll"><table class="rev"><thead><tr><th>사용처</th><th class="n">금액</th><th>파일의 분류</th><th>바꿀 분류</th><th>이유</th><th></th></tr></thead><tbody>${a.map(([g, i]) => reviewRow(g, i)).join('')}</tbody></table></div>`;
+    if (!G.length) return `<section><h2>새로 추가할 내역이 없습니다</h2><p>${up.dups.length ? `파일의 ${won(up.dups.length)}건은 이미 저장되어 있습니다.` : '파일에서 읽을 수 있는 내역을 찾지 못했습니다.'}</p><button class="btn" data-act="${up.dups.length ? 'approve' : 'cancelup'}" style="margin-top:12px">확인</button></section>`;
+    return `<section><h2>이렇게 정리할까요?</h2><p>${esc(pname(up.person))}의 새 내역 ${won(cnt(G))}건 가운데 ${won(cnt(auto))}건은 자동으로 분류했습니다. <b>아래 ${big.length + small.length}곳만 확인해 주세요.</b></p>
+    <div class="row" style="align-items:end;margin:10px 0"><label class="f">내역 시작일<input type="date" data-span="from" value="${up.from}"></label><label class="f">내역 마지막 날<input type="date" data-span="to" value="${up.to}"></label><span class="sub">${up.info.from ? '파일 이름에서 읽은 기간입니다.' : '파일 이름에 기간이 없어 내역에서 찾았습니다. 맞는지 확인해 주세요.'}${up.out ? ` 이 기간을 벗어난 내역이 ${up.out}건 있습니다.` : ''}</span></div>
+    <p class="sub">사용처를 누르면 날짜, 금액, 메모가 나옵니다.${up.dups.length ? ` 이미 저장된 ${won(up.dups.length)}건은 뺐습니다.` : ''}${up.deposits ? ` 입금 ${up.deposits}건은 읽지 않았습니다.` : ''}</p>
+    ${up.bills.length ? `<div class="note" style="margin:12px 0"><label><input type="checkbox" data-bills${up.billsOn ? ' checked' : ''}> 이 카드 내역이 들어오므로, 전에 '${C.NOCARD}'으로 잡은 ${up.bills.length}건(${won(-S.tx.filter(t => up.bills.includes(t.id)).reduce((s, t) => s + t.amount, 0))}원)은 지출에서 뺍니다</label></div>` : ''}
+    ${up.unread.length ? `<details><summary>읽지 못한 줄 ${up.unread.length}개</summary>${up.unread.slice(0, 30).map(u => `<p class="sub">${u.row}번째 줄: ${esc(mask(u.text))}</p>`).join('')}</details>` : ''}
+    ${big.length ? table(big) : ''}${small.length ? `<details><summary>금액이 작은 곳 ${small.length}곳 (3만원 미만)</summary>${table(small)}</details>` : ''}${auto.length ? `<details><summary>자동으로 분류한 ${auto.length}곳 보기</summary>${table(auto)}</details>` : ''}
+    <div class="bar row"><button class="btn main" data-act="approve">모두 승인하고 저장</button><button class="btn" data-act="cancelup">취소</button></div></section>`;
+  }
+  async function approve() {
+    if (!up.from || !up.to || up.from > up.to) { toast('내역 기간을 확인해 주세요.'); return; }
+    const old = S; S = JSON.parse(JSON.stringify(S));
+    if (up.billsOn) for (const t of S.tx) if (up.bills.includes(t.id)) { t.cat = C.EXCLUDE; t.sub = ''; }
+    const add = C.commit(up.groups, up.person, up.src, newId); S.tx.push(...add); C.learnFromReview(S.rules, up.groups);
+    if (!(S.uploads[up.person] > up.to)) S.uploads[up.person] = up.to;
+    S.files.push({ person: up.person, name: up.file, from: up.from, to: up.to, at: today() });
+    if (up.hasStatus) S.loans = [...S.loans.filter(l => l.person !== up.person), ...up.loans.map(l => ({ ...l, person: up.person }))];
+    if (!await save()) { S = old; return; }
+    toast(`${won(add.length)}건을 저장했습니다. 설정에서 백업도 받아 두세요.`); up = null; view = 'home'; ui.period = null;
+  }
+
+  /* ---------- 전체 내역 ---------- */
+  function filtered() {
+    const q = C.norm(ui.q);
+    return S.tx.filter(t => (!ui.person || t.person === ui.person) && (!ui.cat || t.cat === ui.cat) && (!ui.month || t.date.startsWith(ui.month)) && (!q || C.norm(t.merchant + t.memo + t.pay).includes(q))).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+  }
+  function listView() {
+    const a = filtered(), used = new Set(S.tx.map(t => t.cat)), months = [...new Set(S.tx.map(t => t.date.slice(0, 7)))].sort().reverse();
+    return `<section><h2>전체 내역</h2><div class="row" style="margin:10px 0">${seg('person', [['', '모두'], ...S.people.map(p => [p.id, p.name])], ui.person)}
+    <select data-ch="month" aria-label="월"><option value="">모든 기간</option>${months.map(m => `<option value="${m}"${m === ui.month ? ' selected' : ''}>${C.label(m)}</option>`).join('')}</select>
+    <select data-ch="cat" aria-label="분류"><option value="">모든 분류</option>${Object.keys(C.G).filter(c => used.has(c)).map(c => `<option${c === ui.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
+    <form data-form="search" class="row"><input name="q" type="search" placeholder="사용처, 메모 검색" value="${esc(ui.q)}" aria-label="검색"><button class="btn">찾기</button></form></div>
+    <p class="sub">${won(a.length)}건, 합계 ${sign(a.reduce((s, t) => s + t.amount, 0))}원. 분류를 바꾸면 다음부터 기억합니다.</p>
+    <div class="scroll"><table><thead><tr><th>날짜</th><th>사람</th><th>내용</th><th class="n">금액</th><th>분류</th><th></th></tr></thead><tbody>${a.slice(0, ui.limit).map(t => `<tr><td style="white-space:nowrap">${esc(t.date)}</td><td>${esc(pname(t.person))}</td><td>${esc(mask(t.merchant))}<div class="sub">${esc([t.pay, t.memo].filter(Boolean).join(', '))}</div></td><td class="n">${sign(t.amount)}</td><td><select data-tx="${esc(t.id)}" aria-label="분류">${opts(t.cat)}</select></td><td>${t.src === 'manual' ? `<button class="btn small" data-act="deltx" data-v="${esc(t.id)}">삭제</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6">조건에 맞는 내역이 없습니다.</td></tr>'}</tbody></table></div>
+    ${a.length > ui.limit ? '<button class="btn" data-act="more" style="margin-top:12px">더 보기</button>' : ''}</section>`;
+  }
+  async function changeTx(id, cat) {
+    const t = S.tx.find(x => x.id === id), key = C.keyOf(t), same = S.tx.filter(x => x !== t && x.cat === t.cat && !x.part && C.keyOf(x) === key && x.person === t.person && x.cat !== '대출이자');
+    const all = same.length && confirm(`"${mask(t.merchant)}"의 다른 내역 ${same.length}건도 '${cat}'(으)로 바꿀까요?\n\n취소를 누르면 이 한 건만 바꿉니다.`);
+    for (const x of all ? [t, ...same] : [t]) { x.cat = cat; x.sub = ''; }
+    if (![C.NOCARD, C.EXCLUDE, '대출이자', '대출원금'].includes(cat)) C.learn(S.rules, key, t.merchant, cat);
+    if (await save()) toast('바꾸고 기억했습니다.');
+  }
+
+  /* ---------- 기억, 설정 ---------- */
+  function rulesView() {
+    const r = Object.entries(S.rules).sort((a, b) => a[1].name.localeCompare(b[1].name));
+    return `<section><h2>줄이고 싶은 지출</h2><p class="sub">이름이 들어간 지출을 모아 월, 연 합계를 보여 주고 한도를 넘으면 알려 드립니다.</p>
+    <div class="scroll"><table><tbody>${S.watch.map((w, i) => `<tr><td>${esc(w.name)}</td><td><label class="row sub">한 달 한도(원)<input data-limit="${i}" value="${w.limit || ''}" inputmode="numeric" size="9" placeholder="없음"></label></td><td class="n"><button class="btn small" data-act="delwatch" data-v="${i}">삭제</button></td></tr>`).join('')}</tbody></table></div>
+    <form data-form="watch" class="row" style="margin-top:10px"><input name="name" required maxlength="40" placeholder="사용처 이름" aria-label="사용처 이름"><input name="limit" inputmode="numeric" size="12" placeholder="한 달 한도" aria-label="한 달 한도"><button class="btn">추가</button></form></section>
+    <section><h2>기억한 분류 ${r.length}곳</h2><p class="sub">같은 답을 ${C.AUTO_AFTER}번 하면 묻지 않고 자동으로 분류합니다.</p><div class="scroll"><table><thead><tr><th>사용처</th><th>분류</th><th>상태</th><th></th></tr></thead><tbody>${r.map(([k, x]) => `<tr><td>${esc(mask(x.name))}${k.endsWith('+') ? ' <span class="sub">들어온 돈</span>' : ''}</td><td><select data-rule="${esc(k)}" aria-label="분류">${opts(x.cat, loanOpt(x.cat))}</select></td><td>${x.always || x.streak >= C.AUTO_AFTER ? '자동' : `물어봄 (${x.streak}/${C.AUTO_AFTER})`}</td><td class="n"><button class="btn small" data-act="delrule" data-v="${esc(k)}">잊기</button></td></tr>`).join('') || '<tr><td colspan="4">내역을 올리고 승인하면 여기에 쌓입니다.</td></tr>'}</tbody></table></div></section>`;
+  }
+  function settings() {
+    return `<section><h2>사람</h2><p class="sub">통장에 찍히는 실명을 적으면 부부간 이체를 알아봅니다.</p><form data-form="people" style="display:grid;gap:10px;margin-top:10px">${S.people.map(p => `<div class="row"><label class="f">부르는 이름<input name="n_${p.id}" value="${esc(p.name)}" required maxlength="12" size="10"></label><label class="f">통장 실명<input name="r_${p.id}" value="${esc(p.real || '')}" maxlength="20" size="12" autocomplete="off"></label></div>`).join('')}<div class="row"><button class="btn main">이름 저장</button><button type="button" class="btn" data-act="addperson">사람 추가</button></div></form></section>
+    <section><h2>백업</h2><p>브라우저 기록을 지우거나 컴퓨터를 바꾸면 자료가 사라집니다. 내역을 올린 뒤에는 백업 파일을 받아 자료 폴더에 넣어 두세요. 휴대폰으로 옮길 때도 이 파일을 씁니다.</p>
+      <form data-form="backup" class="row" style="align-items:end;margin-top:12px"><label class="f">백업 비밀번호 (10자 이상)<input type="password" name="pw" minlength="10" required autocomplete="new-password"></label><label class="f">한 번 더<input type="password" name="pw2" required autocomplete="new-password"></label><button class="btn main">백업 파일 받기</button></form>
+      <p class="sub">비밀번호는 어디에도 저장하지 않습니다. 잊으면 백업을 열 수 없으니 따로 적어 두세요.</p>
+      ${ui.enc ? '<form data-form="unlock" class="note row" style="align-items:end;margin-top:12px"><label class="f">불러올 백업의 비밀번호<input type="password" name="pw" required autocomplete="off"></label><button class="btn main">열기</button><button type="button" class="btn" data-act="noenc">취소</button></form>' : ''}<div class="row" style="margin-top:12px"><label class="btn">백업·설정 파일 불러오기<input type="file" accept=".json" data-restore hidden></label></div></section>
+    ${installView()}
+    ${demo ? '' : `<section><h2>예시와 초기화</h2><div class="row"><button class="btn" data-act="demo">예시 화면 보기</button><button class="btn" data-act="wipe">저장된 자료 모두 지우기</button></div></section>`}`;
+  }
+  const web = /^https?:$/.test(location.protocol), standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; let installer = null;
+  function installView() {
+    if (!web || standalone) return '';
+    return `<section><h2>앱으로 설치</h2>${installer ? '<p>홈 화면이나 바탕화면에서 바로 열 수 있습니다.</p><button class="btn main" data-act="install" style="margin-top:10px">설치하기</button>' : '<p>아이폰: 사파리에서 공유 버튼을 누르고 <b>홈 화면에 추가</b>를 고르세요.</p><p>갤럭시: 크롬 메뉴에서 <b>홈 화면에 추가</b> 또는 <b>앱 설치</b>를 고르세요.</p>'}<p class="sub">설치한 뒤 홈 화면의 앱을 열고 백업 파일을 불러오세요. 아이폰은 사파리와 설치한 앱의 자료가 따로 저장됩니다.</p></section>`;
+  }
+  function download(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3e4); }
+  function excel() {
+    const s = C.summarize(S, ui.period, ui.person), P = S.people, wb = XLSX.utils.book_new(), who = ui.person ? pname(ui.person) : '부부 합산';
+    const add = (n, rows, w) => { const ws = XLSX.utils.aoa_to_sheet(rows.map(r => r.map(c => typeof c === 'number' ? Math.round(c) : c == null ? '' : c))); for (const k in ws) if (k[0] !== '!' && ws[k].t === 'n') ws[k].z = '#,##0;[Red]-#,##0'; ws['!cols'] = w.map(x => ({ wch: x })); XLSX.utils.book_append_sheet(wb, ws, n); };
+    add('요약', [[`${C.label(ui.period)} ${who}`], [], ['구분', '금액(원)'], ['총수입', s.income], ['총지출', s.spend], ['플러스/마이너스', s.net], [], ['저축·투자', s.save], ['대출 원금', s.debt], ['부부간 이체', s.spouse], ['확인 필요한 이체', s.unknown], ['통장에 남은 돈', s.rest]], [24, 18]);
+    const byP = (rows, k) => [['항목', ...P.map(p => p.name), '합계'], ...rows.map(r => [r.cat, ...P.map(p => r.by[p.id] || 0), r.total]), ['합계', ...P.map(p => (s.by[p.id] || {})[k] || 0), s[k]]];
+    add('수입', byP(s.incomeRows, 'income'), [18, 15, 15, 15]);
+    const sp = byP(s.rows, 'spend'); sp[0].push('한 달 평균', '평소', '차이', '판단'); s.rows.forEach((r, i) => sp[i + 1].push(r.avg, r.base, r.diff, r.top ? '절약 1순위' : VERDICT[r.verdict][1])); add('지출 분류', sp, [18, 15, 15, 15, 15, 15, 15, 18]);
+    for (const [t, n] of [['m', '월별'], ['q', '분기별'], ['y', '연별']]) {
+      const ps = C.allPeriods(S, t).map(p => [p, C.summarize(S, p, ui.person)]), cats = C.GROUPS.spend.filter(c => ps.some(([, x]) => x.rows.some(r => r.cat === c)));
+      add(n, [['기간', '수입', '지출', '플러스/마이너스', '저축·투자', ...cats], ...ps.map(([p, x]) => [C.label(p), x.income, x.spend, x.net, x.save, ...cats.map(c => (x.rows.find(r => r.cat === c) || { total: 0 }).total)])], [16, 14, 14, 16, 14, ...cats.map(() => 13)]);
+    }
+    const pl = C.planSummary(S, +today().slice(0, 4));
+    if (S.pipes.length) add('은퇴 준비', [...(pl.score == null ? [] : [[pl.missing.length ? '임시 점수' : '통합 점수', pl.score], ...pl.parts.map(p => [`${p.name} (${p.max}점 만점)`, p.score]), []]), ['소득원', '누구', '월 금액', '시작 나이', '끝 나이', '메모'], ...S.pipes.map(p => [p.kind, owner(p.owner), p.monthly, p.start, p.end == null ? '평생' : p.end, p.name]), [], [`${S.people[0].name} 나이`, '소득', '월 합계', '생활비와 차이'], ...pl.segs.map(g => [`${g.from.age}~${g.to.age}세`, Object.keys(g.from.by).join(', '), g.from.total, S.plan.living ? g.from.gap : ''])], [24, 30, 14, 14, 12, 20]);
+    add('상세 내역', [['날짜', '시간', '사람', '내용', '금액', '묶음', '분류', '세부', '결제수단', '메모'], ...s.txs.slice().sort((a, b) => a.date.localeCompare(b.date)).map(t => [t.date, t.time, pname(t.person), mask(t.merchant), t.amount, C.GROUP_NAMES[C.G[t.cat]], t.cat, t.sub, t.pay, t.memo])], [12, 10, 8, 30, 14, 12, 18, 14, 24, 20]);
+    download(`은퇴자금_${C.label(ui.period).replace(/ /g, '')}_${who.replace(/ /g, '')}.xlsx`, new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })]));
+  }
+  async function restore(f) {
+    let j; try { j = JSON.parse(await f.text()); } catch { return toast('읽을 수 없는 파일입니다.'); }
+    if (j && j.kind === Lock.KIND) { ui.enc = j; render(); $('[data-form=unlock] input').focus(); return; }
+    return applyBackup(j);
+  }
+  async function applyBackup(j) {
+    if (j && j.kind === 'setup') { // 이름·미리 정한 분류만 더하고 내역은 건드리지 않음
+      const n = JSON.parse(JSON.stringify(S));
+      (j.people || []).forEach((p, i) => { if (n.people[i]) Object.assign(n.people[i], { name: String(p.name), real: String(p.real || '') }); });
+      for (const k in j.rules || {}) if (!Object.prototype.hasOwnProperty.call(n.rules, k)) n.rules[k] = j.rules[k];
+      for (const w of j.watch || []) if (!n.watch.some(x => x.name === w.name)) n.watch.push(w);
+      if (!C.validState(n)) return toast('설정 파일의 내용이 올바르지 않습니다.');
+      S = n; if (await save()) toast('이름과 미리 정한 분류를 불러왔습니다.'); return render();
+    }
+    C.upgrade(j); if (!C.validState(j)) return toast('이 앱의 백업 파일이 아니거나 내용이 손상되었습니다.');
+    if (S.tx.length && !confirm(`지금 저장된 ${won(S.tx.length)}건을 백업 파일의 ${won(j.tx.length)}건으로 바꿀까요?`)) return;
+    S = j; ui.period = null; if (await save()) toast('백업을 불러왔습니다.'); render();
+  }
+
+  /* ---------- 화면 ---------- */
+  const VIEWS = { home: ['요약', home], plan: ['은퇴 준비', planView], upload: ['내역 올리기', upload], list: ['전체 내역', listView], rules: ['분류 기억', rulesView], settings: ['설정·백업', settings] };
+  function render(top) {
+    $('#nav').innerHTML = Object.entries(VIEWS).map(([k, v]) => `<button data-act="view" data-v="${k}"${k === view ? ' aria-current="page"' : ''}>${v[0]}</button>`).join('');
+    $('#banner').innerHTML = demo ? '<div class="note row">지금 보이는 숫자는 모두 가짜 예시입니다. <button class="btn small" data-act="real">내 자료로 돌아가기</button></div>' : '';
+    $('#main').innerHTML = VIEWS[view][1](); $('#tip').hidden = true; if (top) scrollTo(0, 0);
+  }
+  const num = v => { const n = C.parseAmount(v); return n == null ? null : Math.abs(n); };
+  const ACT = {
+    view: v => { view = v; render(true); }, type: v => { const last = ui.period ? C.monthsOf(ui.period).filter(m => S.tx.some(t => t.date.startsWith(m))).pop() || C.monthsOf(ui.period)[0] : C.defaultMonth(S); ui.type = v; ui.period = C.toPeriod(last, v); render(); },
+    person: v => { ui.person = v; render(); }, move: v => { ui.period = C.shift(ui.period, +v); render(); }, open: v => { ui.open = ui.open === v ? null : v; render(); },
+    seecat: v => { ui.cat = v; ui.month = ui.type === 'm' ? ui.period : ui.type === 'y' ? ui.period : ''; ui.q = ''; ui.limit = 200; view = 'list'; render(true); }, more: () => { ui.limit += 300; render(); },
+    skip: async v => { const k = S.plan.skip; S.plan.skip = k.includes(v) ? k.filter(x => x !== v) : [...k, v]; await save(); render(); },
+    editpipe: v => { ui.edit = v; ui.kind = ''; render(); const f = $('[data-form=pipe] [name=monthly]'); if (v && f) f.focus(); },
+    delpipe: async v => { if (confirm('이 소득을 삭제할까요?')) { S.pipes = S.pipes.filter(p => p.id !== v); await save(); render(); } },
+    excel, mapok: () => { if (up.map.date < 0 || up.map.merchant < 0 || up.map.amount < 0) return toast('날짜, 사용처, 쓴 금액 칸을 골라 주세요.'); const x = C.extract(up.rows, up.header, up.map); review({ items: C.fromGeneric(x), unread: x.unread, deposits: x.deposits, src: 'card' }); render(true); },
+    cancelup: () => { if (up) S.people = JSON.parse(up.before); up = null; render(true); }, gopen: v => { up.open[v] = !up.open[v]; keepOpen(render); },
+    approve: async () => { await approve(); render(true); },
+    deltx: async v => { if (confirm('이 내역을 삭제할까요?')) { S.tx = S.tx.filter(t => t.id !== v); await save(); render(); } },
+    delrule: async v => { delete S.rules[v]; await save(); render(); }, delwatch: async v => { S.watch.splice(+v, 1); await save(); render(); },
+    addperson: async () => { S.people.push({ id: 'p' + newId(), name: '가족' + (S.people.length + 1), real: '' }); await save(); render(); },
+    noenc: () => { ui.enc = null; render(); }, install: async () => { const i = installer; installer = null; if (i) await i.prompt(); render(); },
+    demo: async () => { demo = true; S = makeSample(); up = null; ui.period = null; ui.person = ''; view = 'home'; render(true); },
+    real: async () => { demo = false; S = await load(); up = null; ui.period = null; ui.person = ''; view = 'home'; render(true); },
+    wipe: async () => { if (confirm('저장된 내역과 분류 기억을 모두 지울까요? 백업 파일이 없으면 되돌릴 수 없습니다.')) { S = C.empty(); await save(); ui.period = null; render(); } }
+  };
+  function keepOpen(f) { const o = [...document.querySelectorAll('#main details')].map(d => d.open); f(); document.querySelectorAll('#main details').forEach((d, i) => d.open = !!o[i]); }
+  addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b) ACT[b.dataset.act](b.dataset.v); });
+  addEventListener('change', async e => {
+    const t = e.target, d = t.dataset;
+    if ('file' in d) fileChosen();
+    else if ('who' in d) whoChanged();
+    else if (d.span) up[d.span] = t.value;
+    else if ('kind' in d) { if (!ui.edit) { const f = new FormData(t.form); ui.kind = t.value; render(); for (const k of ['monthly', 'start', 'end', 'name']) $(`[data-form=pipe] [name=${k}]`).value = f.get(k); } }
+    else if (d.ch) { ui[d.ch] = t.value; ui.limit = 200; render(); }
+    else if (d.map) { if (d.map === 'header') { up.header = +t.value; up.map = C.detect([up.rows[up.header]]).map; } else up.map[d.map] = +t.value; render(); }
+    else if (d.group) up.groups[+d.group].cat = t.value;
+    else if (d.always) up.groups[+d.always].always = t.checked;
+    else if ('bills' in d) up.billsOn = t.checked;
+    else if (d.tx) { await changeTx(d.tx, t.value); render(); }
+    else if (d.rule) { const r = S.rules[d.rule]; r.cat = t.value; r.streak = 1; r.always = false; await save(); render(); }
+    else if (d.limit) { S.watch[+d.limit].limit = num(t.value) || 0; if (await save()) toast('한도를 저장했습니다.'); }
+    else if ('restore' in d && t.files[0]) restore(t.files[0]);
+  });
+  addEventListener('submit', async e => {
+    e.preventDefault(); const f = e.target, v = Object.fromEntries(new FormData(f)), k = f.dataset.form;
+    if (k === 'file') {
+      if (!v.file || !v.file.size) return toast('파일을 선택해 주세요.');
+      const real = (v.real || '').trim(), who = S.people.find(p => p.id === v.person), fn = C.parseFileName(v.file.name).name; if (!v.person || (!(who && who.real) && !real)) return toast('누구의 내역인지와 통장 실명을 입력해 주세요.');
+      if (fn && C.norm(fn) !== C.norm(who && who.real || real)) return toast(`파일은 ${fn}님의 것인데 ${who && who.real || real}님을 골랐습니다. 사람을 다시 확인해 주세요.`, 7000);
+      if (!(who && who.real) && S.people.some(p => p !== who && p.real && C.norm(p.real) === C.norm(real))) return toast('이미 등록된 이름입니다. 목록에서 그 사람을 골라 주세요.');
+      if (busy) return; busy = true; const b = f.querySelector('button'); b.disabled = true; b.textContent = '읽는 중';
+      try { await readFile(v.file, v.person, v.pw, who && who.real ? '' : real); busy = false; render(true); }
+      catch (x) { up = null; busy = false; b.disabled = false; b.textContent = '읽고 검수하기'; toast(ERR[x && x.code] || '파일을 읽지 못했습니다. 뱅크샐러드 zip이나 엑셀 파일인지 확인해 주세요.', 7000); }
+    } else if (k === 'manual') {
+      const a = num(v.amount), n = Math.min(24, Math.max(1, +v.n || 1)); if (!a) return toast('금액을 숫자로 입력해 주세요.');
+      for (let i = 0; i < n; i++) { const m = C.addMonths(v.date.slice(0, 7), i), last = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5), 0)).getUTCDate(), amt = C.G[v.cat] === 'income' ? a : -a;
+        S.tx.push({ id: newId(), person: v.person, date: `${m}-${String(Math.min(+v.date.slice(8), last)).padStart(2, '0')}`, time: '', merchant: v.merchant.trim(), amount: amt, raw: amt, cat: v.cat, sub: '', pay: '직접 입력', memo: '', src: 'manual', ty: '' }); }
+      ui.period = null; if (await save()) toast(n > 1 ? `${n}달 치를 추가했습니다.` : '추가했습니다.'); render();
+    } else if (k === 'backup') {
+      if (v.pw.length < 10) return toast('비밀번호를 10자 이상으로 정해 주세요.'); if (v.pw !== v.pw2) return toast('두 비밀번호가 다릅니다.');
+      try { download(`은퇴자금_백업_${today()}.json`, new Blob([JSON.stringify(await Lock.seal(JSON.stringify(S), v.pw))], { type: 'application/json' })); f.reset(); toast('암호를 건 백업 파일을 만들었습니다.'); }
+      catch (x) { toast('백업을 만들지 못했습니다. 크롬이나 엣지의 최신 버전에서 다시 해 주세요.'); }
+    } else if (k === 'unlock') {
+      let j; try { j = JSON.parse(await Lock.open(ui.enc, v.pw)); } catch (x) { return toast('비밀번호가 맞지 않거나 파일이 손상되었습니다.'); }
+      ui.enc = null; await applyBackup(j); render();
+    } else if (k === 'pipe') {
+      const m = num(v.monthly), st = +v.start, en = v.end === '' ? null : +v.end; if (!m) return toast('한 달 금액을 숫자로 입력해 주세요.'); if (en != null && en < st) return toast('끝나는 나이가 시작 나이보다 빠릅니다.');
+      const p = { id: ui.edit || newId(), kind: v.kind, owner: v.owner, name: v.name.trim(), monthly: m, start: st, end: en }, i = S.pipes.findIndex(x => x.id === p.id);
+      if (i >= 0) S.pipes[i] = p; else S.pipes.push(p); S.plan.skip = S.plan.skip.filter(x => x !== v.kind); ui.edit = ''; if (await save()) toast('저장했습니다.'); render();
+    } else if (k === 'plan') {
+      const y = +today().slice(0, 4); for (const p of S.people) { const b = v['b_' + p.id].trim(); if (b && !(+b >= 1920 && +b <= y - 10 && Number.isInteger(+b))) return toast('태어난 해를 1970처럼 네 자리로 입력해 주세요.'); }
+      for (const p of S.people) p.birth = +v['b_' + p.id] || null; for (const q of ['living', 'essential', 'cash']) S.plan[q] = num(v[q]) || 0; if (await save()) toast('저장했습니다.'); render();
+    } else if (k === 'search') { ui.q = v.q; ui.limit = 200; render(); }
+    else if (k === 'watch') { if (!C.norm(v.name)) return; S.watch.push({ name: v.name.trim(), limit: num(v.limit) || 0 }); await save(); render(); }
+    else if (k === 'people') { for (const p of S.people) { p.name = v['n_' + p.id].trim() || p.name; p.real = v['r_' + p.id].trim(); } if (await save()) toast('이름을 저장했습니다.'); render(); }
+  });
+  const tip = e => { const h = e.target.closest && e.target.closest('[data-tip]'), t = $('#tip'); if (!h) return void (t.hidden = true); t.textContent = h.dataset.tip; t.hidden = false; const r = h.getBoundingClientRect(); t.style.left = Math.max(8, Math.min(innerWidth - t.offsetWidth - 8, r.left + r.width / 2 - t.offsetWidth / 2)) + 'px'; t.style.top = Math.max(8, r.top - 4) + 'px'; };
+  addEventListener('pointerover', tip); addEventListener('focusin', tip);
+  addEventListener('dragover', e => { e.preventDefault(); const d = $('.drop'); if (d) d.classList.add('on'); });
+  addEventListener('drop', e => { e.preventDefault(); const i = $('.drop input'), d = $('.drop'); if (d) d.classList.remove('on'); if (i && e.dataTransfer.files.length) { i.files = e.dataTransfer.files; fileChosen(); } });
+  addEventListener('dragleave', () => { const d = $('.drop'); if (d) d.classList.remove('on'); });
+  if (web) {
+    const l = document.createElement('link'); l.rel = 'manifest'; l.href = 'manifest.webmanifest'; document.head.append(l);
+    if (navigator.serviceWorker) navigator.serviceWorker.register('sw.js').catch(() => {});
+    addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; if (view === 'settings' && !document.activeElement.closest('form')) render(); });
+  }
+  async function load() { try { const s = await dbDo('readonly', s => s.get('real')); C.upgrade(s); if (s && !C.validState(s)) { toast('저장된 자료를 읽지 못했습니다. 백업 파일을 불러와 주세요.', 9000); return C.empty(); } return s || C.empty(); } catch (e) { toast('이 브라우저에서는 저장할 수 없습니다. 크롬이나 엣지에서 열어 주세요.', 9000); return C.empty(); } }
+  load().then(s => { S = s; render(); if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); });
+})();

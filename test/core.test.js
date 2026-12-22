@@ -1,0 +1,102 @@
+const C = require('../core.js'), Z = require('../zip.js'), test = require('node:test'), A = require('node:assert'), fs = require('fs'), path = require('path'), os = require('os');
+const { execFileSync } = require('child_process'), zlib = require('zlib');
+const now = new Date(2026, 11, 22); let id = 0; const nid = () => 'x' + id++;
+const ctx = o => ({ rules: {}, people: [{ id: 'p1', name: '나', real: '홍길순' }, { id: 'p2', name: '남편', real: '홍길동' }], person: 'p1', loans: [], ...o });
+const T = (ty, c, s, merchant, amount, o) => ({ date: '2026-11-10', time: '10:00:00', ty, c, s, merchant, amount, pay: '통장', memo: '', ...o });
+const one = (t, o) => C.buildReview([t], ctx(o))[0];
+test('날짜·금액', () => {
+  for (const v of ['2026.12.03', '2026-12-03 11:20', 20261203, '26/12/03', '2026년 12월 3일', '12/03', 46359]) A.equal(C.parseDate(v, now), '2026-12-03', String(v));
+  A.equal(C.parseDate('2026-02-31', now), null); A.equal(C.parseAmount('12,300원'), 12300); A.equal(C.parseAmount('(5,000)'), -5000);
+});
+test('이름에서 매달 바뀌는 숫자만 무시', () => {
+  A.equal(C.keyOf({ merchant: '교보11-012', amount: -1 }), C.keyOf({ merchant: '교보01-002', amount: -1 }));
+  A.equal(C.keyOf({ merchant: '(주)회사 11월급', amount: 1 }), C.keyOf({ merchant: '(주)회사 9월급여', amount: 1 }));
+  A.notEqual(C.keyOf({ merchant: '이마트24', amount: -1 }), C.keyOf({ merchant: '이마트', amount: -1 }));
+  A.notEqual(C.keyOf({ merchant: '홍길순', amount: -1, ty: '이체' }), C.keyOf({ merchant: '홍길순', amount: 1, ty: '이체' }));
+});
+test('뱅크샐러드 오분류 교정', () => {
+  A.equal(one(T('이체', '저축', '미분류', '(주)회사 10월급', 5e6)).cat, '근로소득');
+  A.equal(one(T('지출', '금융', '증권/투자', '연금저축', -3e5)).cat, '개인연금');
+  A.equal(one(T('지출', '금융', '증권/투자', '메리츠08-016', -3e4)).cat, '보험');
+  A.equal(one(T('지출', '문화/여가', '도서', '교보11-012', -1e5)).cat, '보험');
+  A.equal(one(T('이체', '이체', '미분류', '홍길동', -2e6)).cat, C.SPOUSE);
+  A.equal(one(T('이체', '카드대금', '미분류', '하나카드', -2e6), {}).ask, true);
+  A.equal(one(T('지출', '식비', '한식', '밥집', -9000)).ask, false);
+  A.equal(one(T('수입', '급여', '미분류', '2026년결산', 500)).cat, '금융수입');
+});
+test('저축은 한 번만', () => {
+  const g = C.buildReview([T('이체', '내계좌이체', '미분류', '기업은행이체', -100000), T('이체', '내계좌이체', '미분류', '홍길순', 100000, { pay: '보통예금(IBK)' })], ctx());
+  A.deepEqual(g.map(x => x.cat).sort(), ['저축', C.EXCLUDE].sort());
+});
+test('대출: 이자 인식, 원금 분리, 다시 올려도 중복', () => {
+  const day = 50000000 * 5 / 36500, m = '1234-1', L = [{ balance: 50000000, rate: 5 }];
+  const it = [T('지출', '금융', '증권/투자', m, -Math.round(day * 30)), T('지출', '금융', '증권/투자', m, -Math.round(day * 31), { date: '2026-10-10' }), T('지출', '금융', '증권/투자', m, -1001234, { date: '2026-09-10' })];
+  const g = C.buildReview(it, ctx({ loans: L })); A.equal(g.length, 1); A.equal(g[0].cat, C.LOAN);
+  const tx = C.commit(g, 'p1', 'bs', nid); A.equal(tx.length, 4); A.equal(tx.find(t => t.cat === '대출원금').amount, -1e6);
+  A.equal(tx.reduce((s, t) => s + t.amount, 0), it.reduce((s, t) => s + t.amount, 0));
+  A.equal(C.splitDuplicates(it, 'p1', tx, 'bs').fresh.length, 0);
+});
+test('카드대금: 사용 내역이 없을 때만 지출로', () => {
+  const g = C.buildReview([T('이체', '카드대금', '미분류', '신한카드', -5e5, { date: '2026-03-27' }), T('이체', '카드대금', '미분류', '신한카드', -1e5, { date: '2026-10-27' }),
+    T('지출', '생활', '마트', '가게', -1e5, { date: '2026-09-20', pay: '가나카드' }), T('이체', '카드대금', '미분류', '하나카드', -1e5), T('지출', '생활', '마트', '가게', -1e5, { pay: '다라 하나카드' })], ctx());
+  A.deepEqual(g.filter(x => x.cat === C.NOCARD).map(x => x.total), [-5e5]);
+});
+test('일반 카드 파일: 취소와 마이너스 행', () => {
+  const rows = [['이용내역'], ['이용일자', '이용가맹점', '이용금액(원)', '업종', '취소여부'], ['2026.12.01', '스타벅스', '5,000', '', ''], ['2026.12.01', '스타벅스', '5,000', '', ''],
+    ['2026.12.03', '이마트', '30,000', '', '취소'], ['2026.12.03', '이마트', '-30,000', '', '취소'], ['합계', '', '10,000']];
+  const d = C.detect(rows), it = C.fromGeneric(C.extract(rows, d.header, d.map, now)), g = C.buildReview(it, ctx());
+  A.equal(g.filter(x => x.cat !== C.EXCLUDE).reduce((s, x) => s + x.total, 0), -10000);
+  A.equal(C.splitDuplicates(it, 'p1', [{ person: 'p1', src: 'bs', date: '2026-12-01', merchant: '스타벅스코리아', raw: -5000 }], 'card').dups.length, 1);
+});
+test('기억: 묻다가 3번 같으면 자동', () => {
+  const rules = {}, t = T('이체', '이체', '', '아무개', -10000);
+  for (let i = 0; i < 3; i++) { const g = C.buildReview([t], ctx({ rules })); A.equal(g[0].ask, true); g[0].cat = '식비'; C.learnFromReview(rules, g); }
+  A.equal(one(t, { rules }).ask, false); C.learn(rules, C.keyOf(t), '아무개', '자녀'); A.equal(one(t, { rules }).ask, true);
+});
+test('집계: 부부간 이체는 합치면 0, 덜 찬 달은 비교 제외', () => {
+  const s = C.empty(), a = (person, date, cat, amount) => s.tx.push({ id: nid(), person, date, merchant: 'x', cat, amount });
+  a('p1', '2026-09-25', '식비', -9e5); a('p1', '2026-10-01', '식비', -1e5); a('p1', '2026-11-01', '식비', -2e5); a('p1', '2026-11-30', '근로소득', 5e6);
+  a('p1', '2026-11-05', C.SPOUSE, -2e6); a('p2', '2026-11-05', C.SPOUSE, 2e6); a('p1', '2026-11-06', '저축', -3e5); a('p1', '2026-12-05', '식비', -5e4);
+  const m = C.summarize(s, '2026-11'); A.equal(m.net, 4800000); A.equal(m.spouse, 0); A.equal(m.rest, 4500000); A.equal(m.rows[0].base, 1e5); A.equal(m.rows[0].verdict, 'over');
+  A.equal(C.summarize(s, '2026-11', 'p1').spouse, 2e6); A.equal(C.defaultMonth(s), '2026-11'); A.equal(C.shift('2026-Q1', -1), '2025-Q4'); A.ok(C.validState(s));
+});
+test('비밀번호 zip: 암호화한 파일을 열고, 틀린 비밀번호는 거부 (unzip으로 교차 확인)', async () => {
+  const body = Buffer.from('안녕 '.repeat(500)), comp = zlib.deflateRawSync(body), crc = Z.crc(body), pw = 'pw1!';
+  let k = [0x12345678, 0x23456789, 0x34567890]; const st = (c, b) => { c = (c ^ b) >>> 0; for (let i = 0; i < 8; i++) c = c & 1 ? (c >>> 1) ^ 0xEDB88320 : c >>> 1; return c >>> 0; };
+  const up = b => { k[0] = st(k[0], b); k[1] = Number((BigInt(k[1] + (k[0] & 255)) * 134775813n + 1n) & 0xffffffffn); k[2] = st(k[2], k[1] >>> 24); };
+  for (const b of Buffer.from(pw)) up(b);
+  const plain = Buffer.concat([Buffer.alloc(11, 7), Buffer.from([crc >>> 24]), comp]);
+  const enc = Buffer.from(plain.map(b => { const t = (k[2] | 2) & 0xffff, r = b ^ (((t * (t ^ 1)) >>> 8) & 255); up(b); return r; }));
+  const L = Buffer.alloc(30), D = Buffer.alloc(46), E = Buffer.alloc(22), n = Buffer.from('a.txt');
+  L.writeUInt32LE(0x04034b50); L.writeUInt16LE(20, 4); L.writeUInt16LE(1, 6); L.writeUInt16LE(8, 8); L.writeUInt32LE(crc, 14); L.writeUInt32LE(enc.length, 18); L.writeUInt32LE(body.length, 22); L.writeUInt16LE(5, 26);
+  D.writeUInt32LE(0x02014b50); D.writeUInt16LE(20, 4); D.writeUInt16LE(20, 6); L.copy(D, 8, 6, 28); E.writeUInt32LE(0x06054b50); E.writeUInt16LE(1, 8); E.writeUInt16LE(1, 10); E.writeUInt32LE(51, 12); E.writeUInt32LE(35 + enc.length, 16);
+  const z = Buffer.concat([L, n, enc, D, n, E]), ab = z.buffer.slice(z.byteOffset, z.byteOffset + z.length), f = Z.list(ab)[0];
+  A.equal(Buffer.from(await Z.read(ab, f, pw)).compare(body), 0);
+  await A.rejects(Z.read(ab, f, 'bad'), { code: 'WRONG_PW' }); await A.rejects(Z.read(ab, f), { code: 'NEED_PW' });
+  const p = path.join(os.tmpdir(), 'rt-test.zip'); fs.writeFileSync(p, z);
+  try { A.equal(execFileSync('unzip', ['-p', '-P', pw, p]).compare(body), 0); } finally { fs.unlinkSync(p); }
+});
+
+test('은퇴 준비: 공동은 한 번, 부족액과 점수, 예전 자료 이어 쓰기', () => {
+  const s = C.empty(); A.ok(C.planSummary(s, 2026).need.length === 4); s.people[0].birth = 1966; s.people[1].birth = 1964; s.plan.living = 3e6; s.plan.essential = 2e6; s.plan.cash = 9e6;
+  const p = (kind, owner, monthly, start, end) => s.pipes.push({ id: nid(), kind, owner, name: '', monthly, start, end });
+  p(C.WORK, 'p1', 4e6, 50, 62); p('국민연금', 'p2', 1e6, 65, null); p('주택연금', C.JOINT, 1e6, 63, null); p('퇴직연금', 'p1', 1e6, 63, 72);
+  const r = C.planSummary(s, 2026), a = n => r.years.find(y => y.age === n);
+  A.equal(a(60).total, 4e6); A.equal(a(63).total, 3e6); A.equal(a(73).gap, -1e6); A.equal(r.worst.age, 73); A.equal(r.shortYears, 23); A.equal(r.lump, 23 * 12e6);
+  A.deepEqual(r.parts.map(x => x.score), [31, 25, 10, 5, 8]); A.equal(r.score, 79); A.deepEqual(r.missing, ['개인연금', '배당주·배당 ETF', '리츠·채권']); A.ok(C.validState(s));
+  const old = C.empty(); delete old.pipes; delete old.plan; delete old.uploads; A.ok(!C.validState(old)); A.ok(C.validState(C.upgrade(old)));
+});
+test('올릴 때 알림', () => { const s = C.empty(); s.uploads.p1 = '2026-11-01'; A.deepEqual(C.uploadDue(s, '2026-12-22').map(x => [x.p.id, x.days]), [['p1', 51]]); A.equal(C.uploadDue(s, '2026-11-30').length, 0); });
+
+test('파일 이름에서 이름과 기간 읽기', () => {
+  A.deepEqual(C.parseFileName('홍길순님_2025-01-01~2025-12-31.zip'), { name: '홍길순', from: '2025-01-01', to: "2025-12-31" });
+  A.deepEqual(C.parseFileName('홍길순님_2025-01-01~2025-12-31 (1).zip'.normalize('NFD')), { name: '홍길순', from: '2025-01-01', to: "2025-12-31" });
+  A.deepEqual(C.parseFileName('2025-01-01~2025-12-31.xlsx'), { name: '', from: '2025-01-01', to: "2025-12-31" });
+  A.deepEqual(C.parseFileName('카드이용내역.xls'), { name: '', from: '', to: '' });
+});
+
+test('백업 암호: 열기, 틀린 비밀번호, 바뀐 파일', async () => {
+  const L = require('../lock.js'), o = await L.seal('{"가":1}', '비밀번호열글자이상!!'); A.ok(!JSON.stringify(o).includes('가'));
+  A.equal(await L.open(o, '비밀번호열글자이상!!'), '{"가":1}'); await A.rejects(L.open(o, '틀린비밀번호입니다아'));
+  await A.rejects(L.open({ ...o, data: (o.data[0] === 'A' ? 'B' : 'A') + o.data.slice(1) }, '비밀번호열글자이상!!'));
+});
