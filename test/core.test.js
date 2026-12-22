@@ -169,3 +169,15 @@ test('기억한 분류를 바꾸면 지난 내역도 대상이 됨', () => {
   const s = C.empty(), a = (cat, merchant = '가상서점') => s.tx.push({ id: nid(), person: 'p1', date: '2026-10-02', merchant, ty: '지출', cat, amount: -1000 });
   a('기타'); a('식비'); a(C.EXCLUDE); a('기타', '다른가게'); A.equal(C.ruleTxs(s, C.keyOf(s.tx[0]), '식비').length, 1); A.equal(C.ruleTxs(s, C.keyOf(s.tx[0]), C.LOAN).length, 0);
 });
+
+test('증권사별 손익, 지난 파일 대비 변화, 소득원별 모인 금액', () => {
+  const s = C.empty(), I = (broker, name, cost, value) => ({ broker, name, cost, value }), W = (person, date, invest, items = []) => s.worth.push({ person, date, invest, items, debts: [] });
+  A.equal(C.investStats(s), null); A.deepEqual(C.pipeAssets(s), {});
+  W('p1', '2026-10-31', [I('가증권', '갑', 1000, 900), I('나증권', '을', 500, 600)]);
+  let v = C.investStats(s); A.equal(v.prevDate, ''); A.equal(v.gain, 0);
+  W('p1', '2026-11-30', [I('가증권', '갑', 1000, 700)], [{ cls: '주식·ETF', name: '갑', value: 700 }, { cls: '연금·ISA', name: '연금저축', value: 50 }, { cls: '연금·ISA', name: 'ISA', value: 9 }, { cls: '연금·ISA', name: '퇴직연금 IRP', value: 30 }, { cls: '주식·ETF', name: '가나리츠', value: 20 }]);
+  W('p2', '2026-11-30', [I('가증권', '병', 100, 150)]);
+  v = C.investStats(s); A.equal(v.prevDate, '2026-10-31'); A.equal(v.gain, -250); A.equal(v.delta, -300);
+  A.deepEqual(v.brokers.map(b => [b.broker, b.gain, b.delta]), [['가증권', -250, -200], ['나증권', 0, -100]]); A.equal(v.win.gain + v.lose.gain, v.gain);
+  A.deepEqual(C.pipeAssets(s), { '배당주·배당 ETF': 700, '개인연금': 50, '퇴직연금': 30, '리츠·채권': 20 });
+});

@@ -221,6 +221,21 @@
     return { snaps, items, debts, assets, debt, net: assets - debt, date: snaps.map(w => w.date).sort().pop(), rows: ASSETS.map(c => ({ cls: c, list: items.filter(i => i.cls === c) })).filter(r => r.list.length).map(r => ({ ...r, total: total(r.list) })),
       invest: snaps.flatMap(w => w.invest.map(x => ({ ...x, person: w.person }))).sort((x, y) => y.value - x.value) };
   }
+  // 증권사별 평가 손익과 직전 파일 대비 변화. 변화는 파일이 두 번 이상 있는 사람만 셈
+  function investStats(state, person) {
+    const now = worthNow(state, person); if (!now || !now.invest.length) return null;
+    const prev = worthNow(state, person, 1), who = new Set(prev ? prev.snaps.map(s => s.person) : []), m = {}, get = x => m[x.broker || ''] || (m[x.broker || ''] = { broker: x.broker || '', n: 0, cost: 0, value: 0, gain: 0, delta: 0 });
+    for (const x of now.invest) { const b = get(x), g = x.value - x.cost; b.n++; b.cost += x.cost; b.value += x.value; b.gain += g; if (who.has(x.person)) b.delta += g; }
+    if (prev) for (const x of prev.invest) get(x).delta -= x.value - x.cost;
+    const brokers = Object.values(m).sort((x, y) => y.value - x.value), sum = (l, k) => l.reduce((v, x) => v + x[k], 0), part = f => { const list = now.invest.map(x => ({ ...x, gain: x.value - x.cost })).filter(f).sort((x, y) => Math.abs(y.gain) - Math.abs(x.gain)); return { list, cost: sum(list, 'cost'), value: sum(list, 'value'), gain: sum(list, 'gain') }; };
+    return { brokers, prevDate: prev ? prev.date : '', cost: sum(brokers, 'cost'), value: sum(brokers, 'value'), gain: sum(brokers, 'gain'), delta: sum(brokers, 'delta'), win: part(x => x.gain >= 0), lose: part(x => x.gain < 0) };
+  }
+  // 소득원마다 지금 모인 금액. 이름으로 나눈 것이라 ISA처럼 소득원이 분명하지 않은 것은 넣지 않음
+  function pipeAssets(state) {
+    const w = worthNow(state), out = {}; if (!w) return out;
+    for (const i of w.items) { const n = i.name, k = /퇴직|IRP/i.test(n) ? '퇴직연금' : i.cls === ASSETS[3] && /연금/.test(n) ? '개인연금' : i.cls === ASSETS[2] ? (/리츠|채권|국채|회사채|통안채/.test(n) ? '리츠·채권' : '배당주·배당 ETF') : ''; if (k) out[k] = (out[k] || 0) + i.value; }
+    return out;
+  }
   // 일반 카드·은행 파일: 쓴 돈을 마이너스로 통일
   const fromGeneric = x => x.items.map(t => ({ date: t.date, time: '', ty: '지출', c: t.fileCat, s: '', merchant: t.merchant, amount: -t.amount,
     pay: '', memo: '', cancelled: t.cancelled && (t.amount > 0 || t.paired) }));
@@ -562,6 +577,6 @@
   }
   const empty = () => upgrade({ v: 2, people: [{ id: 'p1', name: '나', real: '' }, { id: 'p2', name: '남편', real: '' }], tx: [], rules: {}, watch: [], loans: [] });
 
-  return { aliasOf, aliasView, ruleTxs, INCHECK, catOf, groupOf, inPeriod, addDays, pieData, readWorth, worthNow, readCash, lostMoves, loanStats, PIPES, WORK, JOINT, upgrade, planYears, segments, planSummary, parseFileName, uploadDue, GROUPS, GROUP_NAMES, G, EXCLUDE, LOAN, UNKNOWN, NOCARD, SPOUSE, AUTO_AFTER, isCat, norm, keyOf, keyword, parseDate, parseAmount, detect, extract, isBankSalad, readBankSalad, readLoans,
+  return { investStats, pipeAssets, aliasOf, aliasView, ruleTxs, INCHECK, catOf, groupOf, inPeriod, addDays, pieData, readWorth, worthNow, readCash, lostMoves, loanStats, PIPES, WORK, JOINT, upgrade, planYears, segments, planSummary, parseFileName, uploadDue, GROUPS, GROUP_NAMES, G, EXCLUDE, LOAN, UNKNOWN, NOCARD, SPOUSE, AUTO_AFTER, isCat, norm, keyOf, keyword, parseDate, parseAmount, detect, extract, isBankSalad, readBankSalad, readLoans,
     fromGeneric, splitDuplicates, buildReview, learn, learnFromReview, commit, typeOf, monthsOf, addMonths, toPeriod, shift, label, fullMonths, summarize, allPeriods, defaultMonth, watchStats, validState, empty, dayDiff };
 });
