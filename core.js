@@ -188,6 +188,12 @@
     }
     return out;
   }
+  function readCash(rows) { // 파일을 받은 날의 통장 잔액
+    const i = rows.findIndex(r => (r || []).includes('상품명') && r.includes('금액') && r.includes('항목')); if (i < 0) return [];
+    const h = rows[i], a = h.indexOf('항목'), n = h.indexOf('상품명'), v = h.indexOf('금액'), out = []; let kind = '';
+    for (const r of rows.slice(i + 1)) { if (r[a]) kind = String(r[a]); if (/총자산/.test(kind)) break; const x = parseAmount(r[v]); if (/자유입출금/.test(kind) && r[n] && x) out.push({ name: String(r[n]), balance: x }); }
+    return out;
+  }
   // 일반 카드·은행 파일: 쓴 돈을 마이너스로 통일
   const fromGeneric = x => x.items.map(t => ({ date: t.date, time: '', ty: '지출', c: t.fileCat, s: '', merchant: t.merchant, amount: -t.amount,
     pay: '', memo: '', cancelled: t.cancelled && (t.amount > 0 || t.paired) }));
@@ -337,7 +343,7 @@
   function shift(p, n) { const t = typeOf(p); return toPeriod(addMonths(monthsOf(p)[0], n * { m: 1, q: 3, y: 12 }[t]), t); }
   function label(p) {
     const t = typeOf(p), y = p.slice(0, 4);
-    return t === 'y' ? `${y}년` : t === 'q' ? `${y}년 ${p[6]}분기` : `${y}년 ${+p.slice(5)}월`;
+    return t === 'y' ? `${y}년` : t === 'q' ? `${y}년 ${p[6]}분기(${p[6] * 3 - 2}~${p[6] * 3}월)` : `${y}년 ${+p.slice(5)}월`;
   }
 
   /* ---- 집계 ---- */
@@ -349,6 +355,17 @@
     for (let m = lo.slice(0, 7); m <= hi.slice(0, 7); m = addMonths(m, 1))
       if (lo <= m + '-03' && hi >= `${m}-${lastDay(m) - 2}`) s.add(m);
     return s;
+  }
+  // 본인 이름으로 옮겼는데 도착(출발) 계좌의 기록이 없는 돈. 그대로 두면 남은 돈으로 잘못 보임
+  function lostMoves(state) {
+    const real = {}; for (const p of state.people) if (p.real) real[p.id] = norm(p.real);
+    const by = {}, used = new Set(), out = [];
+    for (const t of state.tx) if (t.ty === '이체') { const k = t.person + '|' + Math.abs(t.amount); (by[k] = by[k] || []).push(t); }
+    for (const t of state.tx) if (t.ty === '이체' && t.cat === EXCLUDE && real[t.person] && norm(t.merchant) === real[t.person]) {
+      const m = by[t.person + '|' + Math.abs(t.amount)].find(x => !used.has(x) && x.amount === -t.amount && Math.abs(dayDiff(x.date, t.date)) <= 1);
+      if (m) used.add(m); else out.push(t);
+    }
+    return out;
   }
   function summarize(state, period, person) {
     const all = state.tx.filter(t => !person || t.person === person), set = new Set(monthsOf(period));
@@ -375,8 +392,9 @@
       const verdict = PROTECTED.includes(c.cat) ? 'protected' : diff == null ? 'none' : diff >= 30000 && diff >= b * 0.2 ? 'over' : diff >= 10000 && diff >= b * 0.1 ? 'watch' : 'ok';
       return { ...c, avg, base: b, diff, verdict };
     }).sort((a, b) => b.total - a.total);
+    const lost = lostMoves(state).filter(t => (!person || t.person === person) && set.has(t.date.slice(0, 7))), moved = -lost.reduce((v, t) => v + t.amount, 0);
     const top = rows.filter(r => r.verdict === 'over').sort((a, b) => b.diff - a.diff)[0]; if (top) top.top = true;
-    return { ...tot, net: tot.income - tot.spend, rest: tot.income - tot.spend - tot.save - tot.debt - tot.spouse - tot.unknown,
+    return { ...tot, net: tot.income - tot.spend, moved, lost, rest: tot.income - tot.spend - tot.save - tot.debt - tot.spouse - tot.unknown - moved,
       rows, incomeRows: list('income'), saveRows: list('save'), by, txs: cur, nFull: curFull.length, nBase: baseM.length,
       last: cur.reduce((m, t) => t.date > m ? t.date : m, ''), partial: curFull.length < monthsOf(period).length,
       saving: rows.filter(r => r.verdict === 'over' || r.verdict === 'watch').reduce((s, r) => s + r.diff, 0) };
@@ -408,6 +426,7 @@
     if (s.plan === undefined) s.plan = DEFAULT_PLAN();
     if (s.uploads === undefined) s.uploads = {};
     if (s.files === undefined) s.files = [];
+    if (s.cash === undefined) s.cash = [];
     // 전에는 기부가 경조/선물 안에 들어 있었음. 직접 고친 내역은 세부 항목이 비어 있어 바뀌지 않음
     if (Array.isArray(s.tx)) for (const t of s.tx) if (isObj(t) && t.cat === '경조/선물' && t.sub === '기부/헌금') { t.cat = '기부/헌금'; t.sub = ''; }
     return s;
@@ -468,7 +487,7 @@
   function validState(s) {
     return isObj(s) && s.v === 2 && Array.isArray(s.people) && s.people.length > 0 && Array.isArray(s.tx) && isObj(s.rules) && Array.isArray(s.watch) && Array.isArray(s.loans)
       && s.people.every(p => isObj(p) && /^\w+$/.test(p.id) && str(p.name) && (p.birth == null || Number.isInteger(p.birth)))
-      && Array.isArray(s.pipes) && isObj(s.plan) && isObj(s.uploads) && Array.isArray(s.files) && s.files.every(f => isObj(f) && str(f.name) && str(f.from) && str(f.to) && str(f.at) && s.people.some(p => p.id === f.person)) && ['living', 'essential', 'cash'].every(k => Number.isFinite(s.plan[k])) && Array.isArray(s.plan.skip)
+      && Array.isArray(s.pipes) && isObj(s.plan) && isObj(s.uploads) && Array.isArray(s.cash) && s.cash.every(c => isObj(c) && str(c.name) && str(c.date) && Number.isFinite(c.balance)) && Array.isArray(s.files) && s.files.every(f => isObj(f) && str(f.name) && str(f.from) && str(f.to) && str(f.at) && s.people.some(p => p.id === f.person)) && ['living', 'essential', 'cash'].every(k => Number.isFinite(s.plan[k])) && Array.isArray(s.plan.skip)
       && s.pipes.every(p => isObj(p) && str(p.id) && PIPES.includes(p.kind) && (p.owner === JOINT || s.people.some(x => x.id === p.owner)) && str(p.name) && Number.isFinite(p.monthly) && Number.isInteger(p.start) && (p.end === null || Number.isInteger(p.end)))
       && s.tx.every(t => isObj(t) && str(t.id) && str(t.merchant) && /^\d{4}-\d\d-\d\d$/.test(t.date) && Number.isFinite(t.amount) && isCat(t.cat) && s.people.some(p => p.id === t.person))
       && Object.values(s.rules).every(r => isObj(r) && str(r.name) && (isCat(r.cat) || r.cat === LOAN) && Number.isFinite(r.streak))
@@ -477,6 +496,6 @@
   }
   const empty = () => upgrade({ v: 2, people: [{ id: 'p1', name: '나', real: '' }, { id: 'p2', name: '남편', real: '' }], tx: [], rules: {}, watch: [], loans: [] });
 
-  return { loanStats, PIPES, WORK, JOINT, upgrade, planYears, segments, planSummary, parseFileName, uploadDue, GROUPS, GROUP_NAMES, G, EXCLUDE, LOAN, UNKNOWN, NOCARD, SPOUSE, AUTO_AFTER, isCat, norm, keyOf, keyword, parseDate, parseAmount, detect, extract, isBankSalad, readBankSalad, readLoans,
+  return { readCash, lostMoves, loanStats, PIPES, WORK, JOINT, upgrade, planYears, segments, planSummary, parseFileName, uploadDue, GROUPS, GROUP_NAMES, G, EXCLUDE, LOAN, UNKNOWN, NOCARD, SPOUSE, AUTO_AFTER, isCat, norm, keyOf, keyword, parseDate, parseAmount, detect, extract, isBankSalad, readBankSalad, readLoans,
     fromGeneric, splitDuplicates, buildReview, learn, learnFromReview, commit, typeOf, monthsOf, addMonths, toPeriod, shift, label, fullMonths, summarize, allPeriods, defaultMonth, watchStats, validState, empty, dayDiff };
 });

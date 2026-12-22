@@ -111,3 +111,13 @@ test('대출: 이자와 원금 따로 합계', () => {
   a('2025-12-07', '대출이자', -200000); a('2026-01-07', '대출이자', -1234); a('2026-01-07', '대출원금', -1e6, 1); a('2026-02-07', '대출이자', -190000);
   const L = C.loanStats(s, '2026-01'); A.deepEqual(L.period, { interest: 1234, principal: 1e6, total: 1001234, n: 1 }); A.equal(L.year.interest, 191234); A.equal(L.all.n, 3); A.equal(L.years.length, 2); A.equal(C.loanStats(s, '2026-01', 'p2').any, false);
 });
+
+test('도착 계좌를 모르는 이동은 남은 돈에서 분리', () => {
+  const s = C.empty(); s.people[0].real = '홍길순'; const a = (date, merchant, cat, amount, ty = '이체') => s.tx.push({ id: nid(), person: 'p1', date, merchant, cat, amount, ty });
+  a('2026-11-01', '급여', '근로소득', 3e6, '수입'); a('2026-11-02', '홍길순', C.EXCLUDE, -5e5); a('2026-11-03', '홍길순', C.EXCLUDE, -2e5); a('2026-11-03', '홍길순', C.EXCLUDE, 2e5); a('2026-11-05', '은행이체', '저축', -1e5); a('2026-11-05', '홍길순', C.EXCLUDE, 1e5);
+  const m = C.summarize(s, '2026-11'); A.equal(m.moved, 5e5); A.equal(m.lost.length, 1); A.equal(m.rest, 24e5); s.tx[1].cat = '투자'; const n = C.summarize(s, '2026-11'); A.equal(n.moved, 0); A.equal(n.rest, 24e5);
+});
+test('통장 잔액 읽기와 분기 이름', () => {
+  A.deepEqual(C.readCash([['항목', '상품명', '', '금액', '항목', '상품명', '', '금액'], ['자유입출금 자산', '가통장', '', 1000, '장기대출', '대출', '', 9], ['', '나통장', '', 500], ['저축성 자산', '청약', '', 7], ['총자산', '', '', 1]]), [{ name: '가통장', balance: 1000 }, { name: '나통장', balance: 500 }]);
+  A.equal(C.label('2026-Q4'), '2026년 4분기(10~12월)');
+});
