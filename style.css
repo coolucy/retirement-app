@@ -28,7 +28,7 @@ label.f{display:grid;gap:3px;font-size:14px;color:var(--sub)}label.f>*{color:var
 .pie svg text{pointer-events:none;font-size:14px;font-weight:700}.pie svg text.c1{font-size:14px;font-weight:400}.pie svg text.c2{font-size:20px;fill:var(--ink)}
 .keys{display:grid;gap:2px}.keys button{display:grid;grid-template-columns:14px minmax(0,1fr) auto 62px;gap:10px;align-items:center;width:100%;border:0;background:none;padding:6px 10px;border-radius:8px;cursor:pointer;text-align:left;font-variant-numeric:tabular-nums}
 .keys button:hover,.keys button[aria-pressed=true]{background:var(--soft)}.keys button[aria-pressed=true]{font-weight:700}.keys i{width:14px;height:14px;border-radius:4px}.keys b{text-align:right}
-.picked{background:var(--soft);border-radius:10px;padding:14px 16px;margin:8px 0 16px}
+.picked tr.detail td{background:var(--card)}.picked{background:var(--soft);border-radius:10px;padding:14px 16px;margin:8px 0 16px}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}th{font-size:14px;color:var(--sub);font-weight:600;white-space:nowrap}
 td.n,th.n{text-align:right;white-space:nowrap}tfoot td,tr.sum td{font-weight:700;border-bottom:0}
