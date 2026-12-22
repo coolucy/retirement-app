@@ -191,7 +191,7 @@
   function readCash(rows) { // 파일을 받은 날의 통장 잔액
     const i = rows.findIndex(r => (r || []).includes('상품명') && r.includes('금액') && r.includes('항목')); if (i < 0) return [];
     const h = rows[i], a = h.indexOf('항목'), n = h.indexOf('상품명'), v = h.indexOf('금액'), out = []; let kind = '';
-    for (const r of rows.slice(i + 1)) { if (r[a]) kind = String(r[a]); if (/총자산/.test(kind)) break; const x = parseAmount(r[v]); if (/자유입출금/.test(kind) && r[n] && x) out.push({ name: String(r[n]), balance: x }); }
+    for (const r of rows.slice(i + 1)) { if (r[a]) kind = String(r[a]); if (/총자산/.test(kind)) break; const x = parseAmount(r[v]); if (/자유입출금|저축성/.test(kind) && r[n] && x) out.push({ name: String(r[n]), balance: x, save: /저축성/.test(kind) || /예금|적금|청약/.test(String(r[n])) }); }
     return out;
   }
   // 일반 카드·은행 파일: 쓴 돈을 마이너스로 통일

@@ -66,7 +66,8 @@
   }
   function cashView() {
     const a = S.cash.filter(c => !ui.person || c.person === ui.person); if (!a.length) return '';
-    return `<p style="margin-top:12px">실제 통장 잔액은 <b>${won(a.reduce((x, c) => x + c.balance, 0))}원</b>입니다. <span class="sub">${a.map(c => `${esc(c.name)} ${won(c.balance)}원`).join(', ')} (${esc(a[0].date)} 파일 기준)</span></p>`;
+    const row = (n, l) => { const t = l.reduce((x, c) => x + c.balance, 0); return l.length ? `<tr><td>${n}</td><td class="n"><b>${won(t)}원</b></td><td class="sub">${l.map(c => `${esc(c.name)} ${won(c.balance)}원`).join(', ')}</td></tr>` : ''; };
+    return `<h3 style="margin-top:20px">실제 잔액 <span class="sub">${esc(a.map(c => c.date).sort().pop())} 파일 기준</span></h3><div class="scroll"><table><tbody>${row('바로 쓸 수 있는 돈', a.filter(c => !c.save))}${row('저축해 둔 돈', a.filter(c => c.save))}${row('합계', a).replace(/<td class="sub">.*<\/td>/, '<td></td>').replace('<tr>', '<tr class="sum">')}</tbody></table></div>`;
   }
   function loanView() {
     const L = C.loanStats(S, ui.period, ui.person); if (!L.any) return '';

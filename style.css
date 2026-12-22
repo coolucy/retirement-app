@@ -20,7 +20,7 @@ p{margin:4px 0}.sub{color:var(--sub);font-size:14px}
 .seg button{border:0;background:none;padding:9px 15px;cursor:pointer;min-height:42px}.seg button[aria-pressed=true]{background:var(--accent);color:var(--on);font-weight:700}
 select,input:not([type=checkbox]):not([type=file]){background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:42px;max-width:100%}
 label.f{display:grid;gap:3px;font-size:14px;color:var(--sub)}label.f>*{color:var(--ink);font-size:16px}
-.big{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:20px;align-items:end}.big dt{color:var(--sub)}.big dd{margin:0;font-size:27px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}.big .net dd{font-size:38px;line-height:1.2}
+.big{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:20px;align-items:start}.big dt{color:var(--sub)}.big dd{margin:0;font-size:27px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}.big .net dd{font-size:36px;line-height:1.2}.big>div:not(.net) dd{padding-top:4px}
 .plus{color:var(--good)}.minus{color:var(--bad)}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}th{font-size:14px;color:var(--sub);font-weight:600;white-space:nowrap}

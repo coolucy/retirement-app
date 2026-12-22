@@ -118,6 +118,6 @@ test('도착 계좌를 모르는 이동은 남은 돈에서 분리', () => {
   const m = C.summarize(s, '2026-11'); A.equal(m.moved, 5e5); A.equal(m.lost.length, 1); A.equal(m.rest, 24e5); s.tx[1].cat = '투자'; const n = C.summarize(s, '2026-11'); A.equal(n.moved, 0); A.equal(n.rest, 24e5);
 });
 test('통장 잔액 읽기와 분기 이름', () => {
-  A.deepEqual(C.readCash([['항목', '상품명', '', '금액', '항목', '상품명', '', '금액'], ['자유입출금 자산', '가통장', '', 1000, '장기대출', '대출', '', 9], ['', '나통장', '', 500], ['저축성 자산', '청약', '', 7], ['총자산', '', '', 1]]), [{ name: '가통장', balance: 1000 }, { name: '나통장', balance: 500 }]);
+  A.deepEqual(C.readCash([['항목', '상품명', '', '금액', '항목', '상품명', '', '금액'], ['자유입출금 자산', '가통장', '', 1000, '장기대출', '대출', '', 9], ['', '나통장', '', 500], ['저축성 자산', '청약', '', 7], ['총자산', '', '', 1]]), [{ name: '가통장', balance: 1000, save: false }, { name: '나통장', balance: 500, save: false }, { name: '청약', balance: 7, save: true }]);
   A.equal(C.label('2026-Q4'), '2026년 4분기(10~12월)');
 });
