@@ -336,9 +336,6 @@
     return `<section><h2>줄이고 싶은 지출</h2><p class="sub">이름이 들어간 지출을 모아 월, 연 합계를 보여 주고 한도를 넘으면 알려 드립니다.</p>
     <div class="scroll"><table><tbody>${V().watch.map((w, i) => `<tr><td>${esc(w.name)}</td><td><label class="row sub">한 달 한도(원)<input data-limit="${i}" value="${w.limit || ''}" inputmode="numeric" size="9" placeholder="없음"></label></td><td class="n"><button class="btn small" data-act="delwatch" data-v="${i}">삭제</button></td></tr>`).join('')}</tbody></table></div>
     <form data-form="watch" class="row" style="margin-top:10px"><input name="name" required maxlength="40" placeholder="사용처 이름" aria-label="사용처 이름"><input name="limit" inputmode="numeric" size="12" placeholder="한 달 한도" aria-label="한 달 한도"><button class="btn">추가</button></form></section>
-    <section><h2>이름 바꿔서 보기</h2><p class="sub">원래 이름을 숨기고 바꾼 이름으로 보여 줍니다. 한 달에 여러 번 결제해도 그 달 합계 한 건으로 나오고, 앞으로 올리는 파일에도 자동으로 적용합니다.</p>
-    ${S.alias.length ? `<div class="scroll"><table><tbody>${S.alias.map((x, i) => `<tr><td>${esc(x.name)}</td><td class="sub">원래 이름 숨김</td><td class="n"><button class="btn small" data-act="delalias" data-v="${i}">원래대로</button></td></tr>`).join('')}</tbody></table></div>` : ''}
-    <form data-form="alias" class="row" style="margin-top:10px"><input name="match" required maxlength="40" placeholder="원래 이름에 있는 글자" aria-label="원래 이름에 있는 글자" autocomplete="off"><input name="name" required maxlength="30" placeholder="바꿀 이름" aria-label="바꿀 이름" autocomplete="off"><button class="btn">바꾸기</button></form></section>
     <section><h2>기억한 분류 ${r.length}곳</h2><p class="sub">같은 답을 ${C.AUTO_AFTER}번 하면 묻지 않고 자동으로 분류합니다.</p><div class="scroll"><table><thead><tr><th>사용처</th><th>분류</th><th>상태</th><th></th></tr></thead><tbody>${r.map(([k, x]) => `<tr><td>${esc(nm(x.name))}${k.endsWith('+') ? ' <span class="sub">들어온 돈</span>' : ''}</td><td><select data-rule="${esc(k)}" aria-label="분류">${opts(x.cat, loanOpt(x.cat))}</select></td><td>${x.always || x.streak >= C.AUTO_AFTER ? '자동' : `물어봄 (${x.streak}/${C.AUTO_AFTER})`}</td><td class="n"><button class="btn small" data-act="delrule" data-v="${esc(k)}">잊기</button></td></tr>`).join('') || '<tr><td colspan="4">내역을 올리고 승인하면 여기에 쌓입니다.</td></tr>'}</tbody></table></div></section>`;
   }
   function settings() {
@@ -391,8 +388,11 @@
       (j.people || []).forEach((p, i) => { if (n.people[i]) Object.assign(n.people[i], { name: String(p.name), real: String(p.real || '') }); });
       for (const k in j.rules || {}) if (!Object.prototype.hasOwnProperty.call(n.rules, k)) n.rules[k] = j.rules[k];
       for (const w of j.watch || []) if (!n.watch.some(x => x.name === w.name)) n.watch.push(w);
+      for (const x of j.alias || []) { // 바꿔 부를 이름은 설정 파일로만 정함. 이름을 비우면 원래대로
+        n.alias = n.alias.filter(y => C.norm(y.match) !== C.norm(x.match)); if (x.name) n.alias.push({ match: String(x.match), name: String(x.name) });
+      }
       if (!C.validState(n)) return toast('설정 파일의 내용이 올바르지 않습니다.');
-      S = n; if (await save()) toast('이름과 미리 정한 분류를 불러왔습니다.'); return render();
+      S = n; if (await save()) toast('설정 파일을 적용했습니다.'); return render();
     }
     C.upgrade(j); if (!C.validState(j)) return toast('이 앱의 백업 파일이 아니거나 내용이 손상되었습니다.');
     if (S.tx.length && !confirm(`지금 저장된 ${won(S.tx.length)}건을 백업 파일의 ${won(j.tx.length)}건으로 바꿀까요?`)) return;
@@ -420,7 +420,6 @@
     cancelup: () => { if (up) S.people = JSON.parse(up.before); up = null; render(true); }, gopen: v => { up.open[v] = !up.open[v]; keepOpen(render); },
     approve: async () => { await approve(); render(true); },
     deltx: async v => { if (confirm('이 내역을 삭제할까요?')) { S.tx = S.tx.filter(t => t.id !== v); await save(); render(); } },
-    delalias: async v => { if (confirm(`'${S.alias[+v].name}'의 원래 이름과 건별 내역을 다시 보이게 할까요?`)) { S.alias.splice(+v, 1); await save(); render(); } },
     delrule: async v => { delete S.rules[v]; await save(); render(); }, delwatch: async v => { S.watch.splice(+v, 1); await save(); render(); },
     addperson: async () => { S.people.push({ id: 'p' + newId(), name: '가족' + (S.people.length + 1), real: '' }); await save(); render(); },
     noenc: () => { ui.enc = null; render(); }, install: async () => { const i = installer; installer = null; if (i) await i.prompt(); render(); },
@@ -479,13 +478,7 @@
       for (const p of S.people) p.birth = +v['b_' + p.id] || null; for (const q of ['living', 'essential', 'cash']) S.plan[q] = num(v[q]) || 0; if (await save()) toast('저장했습니다.'); render();
     } else if (k === 'search') { ui.q = v.q; ui.limit = 200; render(); }
     else if (k === 'watch') { if (!C.norm(v.name)) return; S.watch.push({ name: v.name.trim(), limit: num(v.limit) || 0 }); await save(); render(); }
-    else if (k === 'alias') {
-      const match = v.match.trim(), name = v.name.trim(), hit = S.tx.filter(t => C.norm(t.merchant).includes(C.norm(match))); if (C.norm(match).length < 2 || !C.norm(name)) return toast('원래 이름은 두 글자 이상, 바꿀 이름은 한 글자 이상 적어 주세요.');
-      if (C.norm(name).includes(C.norm(match))) return toast('바꿀 이름에 원래 이름이 들어 있습니다. 다른 이름을 적어 주세요.');
-      const kinds = [...new Set(hit.map(t => t.merchant))];
-      if (!confirm(hit.length ? `저장된 ${hit.length}건(${kinds.slice(0, 5).map(mask).join(', ')}${kinds.length > 5 ? ` 외 ${kinds.length - 5}곳` : ''})을 '${name}'(으)로 바꾸고 달마다 한 건으로 합칠까요?` : `지금은 맞는 내역이 없습니다. 앞으로 올리는 내역에 '${name}'(으)로 적용할까요?`)) return;
-      S.alias.push({ match, name }); ui.q = ''; if (await save()) toast('바꿨습니다. 앞으로 올리는 파일에도 적용합니다.'); render();
-    } else if (k === 'people') { for (const p of S.people) { p.name = v['n_' + p.id].trim() || p.name; p.real = v['r_' + p.id].trim(); } if (await save()) toast('이름을 저장했습니다.'); render(); }
+    else if (k === 'people') { for (const p of S.people) { p.name = v['n_' + p.id].trim() || p.name; p.real = v['r_' + p.id].trim(); } if (await save()) toast('이름을 저장했습니다.'); render(); }
   });
   const tip = e => { const h = e.target.closest && e.target.closest('[data-tip]'), t = $('#tip'); if (!h) return void (t.hidden = true); t.textContent = h.dataset.tip; t.hidden = false; const r = h.getBoundingClientRect(); t.style.left = Math.max(8, Math.min(innerWidth - t.offsetWidth - 8, r.left + r.width / 2 - t.offsetWidth / 2)) + 'px'; t.style.top = Math.max(8, r.top - 4) + 'px'; };
   addEventListener('pointerover', tip); addEventListener('focusin', tip);
