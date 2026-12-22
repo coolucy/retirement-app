@@ -153,3 +153,19 @@ test('용도를 모르는 입금은 수입, 출금은 이동한 돈', () => {
   const m = C.summarize(s, '2026-11'); A.equal(m.income, 35e4); A.deepEqual(m.incomeRows.map(r => r.cat), ['기타수입', C.INCHECK]); A.equal(m.unknown, 1e5); A.equal(m.moves, 1e5); A.equal(m.rest, 25e4); A.ok(C.validState(s));
   s.tx[2].cat = C.EXCLUDE; C.upgrade(s); A.equal(s.tx[2].cat, C.EXCLUDE);
 });
+
+test('바꾼 이름: 달마다 한 건으로 합치고 원본과 합계는 그대로', () => {
+  const s = C.empty(), a = (date, amount, merchant, cat = '문화/여가', person = 'p1') => s.tx.push({ id: nid(), person, date, time: '10:00:00', merchant, ty: '지출', cat, amount, raw: amount, pay: '가나카드', memo: '', src: 'bs' });
+  a('2026-10-02', -1000, '가상서점'); a('2026-10-20', -2000, '가상 서점(충전)'); a('2026-11-03', -500, '가상서점'); a('2026-10-05', -700, '다른가게'); a('2026-10-07', -300, '가상서점', '문화/여가', 'p2'); a('2026-10-08', -900, '가상서점', C.EXCLUDE);
+  s.watch.push({ name: '가상서점', limit: 0 }); A.equal(C.aliasView(s), s);
+  s.alias.push({ match: '가상서점', name: '모임비' }); A.ok(C.validState(s)); const v = C.aliasView(s);
+  A.deepEqual(v.tx.filter(t => t.ids && t.cat !== C.EXCLUDE).map(t => [t.person, t.date, t.merchant, t.amount, t.ids.length]), [['p1', '2026-10-20', '모임비', -3000, 2], ['p1', '2026-11-03', '모임비', -500, 1], ['p2', '2026-10-07', '모임비', -300, 1]]);
+  A.ok(!JSON.stringify([v.tx, v.watch]).includes('가상')); for (const p of ['2026-10', '2026-11', '2026']) A.equal(C.summarize(v, p).spend, C.summarize(s, p).spend);
+  A.equal(C.watchStats(v, v.watch[0], '2026', '').year, 3800); A.equal(s.tx.length, 6);
+  A.equal(C.splitDuplicates(s.tx.filter(t => t.person === 'p1').map(t => ({ ...t })), 'p1', s.tx, 'bs').fresh.length, 0);
+  s.alias.push({ match: '-', name: 'x' }); A.ok(!C.validState(s));
+});
+test('기억한 분류를 바꾸면 지난 내역도 대상이 됨', () => {
+  const s = C.empty(), a = (cat, merchant = '가상서점') => s.tx.push({ id: nid(), person: 'p1', date: '2026-10-02', merchant, ty: '지출', cat, amount: -1000 });
+  a('기타'); a('식비'); a(C.EXCLUDE); a('기타', '다른가게'); A.equal(C.ruleTxs(s, C.keyOf(s.tx[0]), '식비').length, 1); A.equal(C.ruleTxs(s, C.keyOf(s.tx[0]), C.LOAN).length, 0);
+});
