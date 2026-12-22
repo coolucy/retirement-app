@@ -100,3 +100,14 @@ test('백업 암호: 열기, 틀린 비밀번호, 바뀐 파일', async () => {
   A.equal(await L.open(o, '비밀번호열글자이상!!'), '{"가":1}'); await A.rejects(L.open(o, '틀린비밀번호입니다아'));
   await A.rejects(L.open({ ...o, data: (o.data[0] === 'A' ? 'B' : 'A') + o.data.slice(1) }, '비밀번호열글자이상!!'));
 });
+
+test('기부 항목 분리와 예전 내역 옮기기', () => {
+  A.equal(one(T('지출', '경조/선물', '기부/헌금', '아무재단', -10000)).cat, '기부/헌금'); A.equal(one(T('지출', '경조/선물', '선물', '꽃집', -10000)).cat, '경조/선물');
+  const s = C.empty(), a = (cat, sub) => s.tx.push({ id: nid(), person: 'p1', date: '2026-11-01', merchant: 'x', cat, sub, amount: -1 }); a('경조/선물', '기부/헌금'); a('경조/선물', '선물'); a('경조/선물', '');
+  C.upgrade(s); A.deepEqual(s.tx.map(t => t.cat), ['기부/헌금', '경조/선물', '경조/선물']); A.ok(C.validState(s));
+});
+test('대출: 이자와 원금 따로 합계', () => {
+  const s = C.empty(), a = (date, cat, amount, part) => s.tx.push({ id: nid(), person: 'p1', date, merchant: 'x', cat, amount, ...(part ? { part } : {}) });
+  a('2025-12-07', '대출이자', -200000); a('2026-01-07', '대출이자', -1234); a('2026-01-07', '대출원금', -1e6, 1); a('2026-02-07', '대출이자', -190000);
+  const L = C.loanStats(s, '2026-01'); A.deepEqual(L.period, { interest: 1234, principal: 1e6, total: 1001234, n: 1 }); A.equal(L.year.interest, 191234); A.equal(L.all.n, 3); A.equal(L.years.length, 2); A.equal(C.loanStats(s, '2026-01', 'p2').any, false);
+});

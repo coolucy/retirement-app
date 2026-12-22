@@ -23,6 +23,8 @@
     const pipe = (kind, owner, monthly, start, end) => s.pipes.push({ id: 'k' + n++, kind, owner, name: '', monthly, start, end });
     pipe('근로·사업소득', 'p1', 2600000, 58, 61); pipe('근로·사업소득', 'p2', 2300000, 60, 63); pipe('국민연금', 'p1', 900000, 64, null); pipe('국민연금', 'p2', 1200000, 64, null);
     pipe('퇴직연금', 'p2', 700000, 62, 76); pipe('개인연금', 'p1', 400000, 60, 79); pipe('배당주·배당 ETF', 'p1', 200000, 58, null);
+    s.loans = [{ bank: '예시은행', name: '예시 대출', balance: 40000000, rate: 5, due: null, person: 'p1' }];
+    add('p1', '2026-09', 7, '은행 대출', '대출원금', -1000000); add('p1', '2026-11', 15, '○○재단', '기부/헌금', -30000);
     s.watch = [{ name: '전자책', limit: 20000 }]; Core.learn(s.rules, '동네국밥', '동네국밥', '식비');
     return s;
   };

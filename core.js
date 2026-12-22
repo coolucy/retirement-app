@@ -8,7 +8,7 @@
   const GROUPS = {
     income: ['근로소득', '사업소득', '금융수입', '기타수입'],
     spend: ['식비', '카페/간식', '생활', '온라인쇼핑', '패션/쇼핑', '뷰티/미용', '교통', '자동차', '주거/통신', '의료/건강',
-      '문화/여가', '여행/숙박', '교육/학습', '자녀', '경조/선물', '보험', '대출이자', '금융/세금', '카드(내역 없음)', '기타'],
+      '문화/여가', '여행/숙박', '교육/학습', '자녀', '경조/선물', '기부/헌금', '보험', '대출이자', '금융/세금', '카드(내역 없음)', '기타'],
     save: ['개인연금', '저축', '투자'],
     debt: ['대출원금'],
     spouse: ['부부간 이체'],
@@ -19,7 +19,7 @@
   const EXCLUDE = '합계 제외', LOAN = '대출 상환(이자·원금 나누기)', UNKNOWN = '이체(미확인)', NOCARD = '카드(내역 없음)', SPOUSE = '부부간 이체';
   const G = {}; for (const g in GROUPS) for (const c of GROUPS[g]) G[c] = g;
   const isCat = c => Object.prototype.hasOwnProperty.call(G, c);
-  const PROTECTED = ['의료/건강', '경조/선물', '금융/세금', '대출이자', '보험', '자녀', '교육/학습', NOCARD]; // 절약 후보로 권하지 않음
+  const PROTECTED = ['의료/건강', '경조/선물', '기부/헌금', '금융/세금', '대출이자', '보험', '자녀', '교육/학습', NOCARD]; // 절약 후보로 권하지 않음
   const AUTO_AFTER = 3; // 같은 답을 이만큼 하면 자동 분류
 
   const KEYWORDS = {
@@ -33,7 +33,7 @@
     '의료/건강': '병원,의원,약국,치과,한의원,안과,내과,외과,이비인후과,피부과,의료원,건강검진,의료,헬스',
     '교통': '택시,카카오T,티머니,버스,지하철,코레일,SRT,철도,교통', '자동차': '주유소,주유,SK에너지,GS칼텍스,오일뱅크,에쓰오일,S-OIL,충전소,주차,하이패스,도로공사,통행료,정비,세차',
     '문화/여가': 'CGV,메가박스,롯데시네마,골프,수영장,볼링,공연,티켓,서점,교보문고,문화,레저,여가', '여행/숙박': '여행,호텔,리조트,펜션,항공,야놀자,여기어때,아고다,숙박',
-    '교육/학습': '학원,교육,강의', '경조/선물': '경조,축의,부의,꽃집,화원,기부,후원,헌금,선물',
+    '교육/학습': '학원,교육,강의', '경조/선물': '경조,축의,부의,꽃집,화원,선물', '기부/헌금': '기부,후원,헌금',
     '금융/세금': '국세,지방세,재산세,자동차세,구청,시청,세무서,건강보험공단,건강보험료,국민건강보험,과태료,세금,공과금,수수료,이용료',
     '개인연금': '연금저축,개인연금,IRP', '기타': '동물병원,반려'
   };
@@ -273,6 +273,7 @@
     if (PREMIUM.test(String(t.merchant).trim())) return res('보험', t.s !== '보험', '보험료 자동이체 표기로 보임');
     if (t.s === '증권/투자') { const k = keyword(t.merchant); return res(k === '개인연금' ? k : '투자', true, k === '개인연금' ? '연금 납입으로 보임' : '지출이 아니라 투자로 보임'); }
     if (t.s === '보험') return res('보험', false, '뱅크샐러드 분류');
+    if (t.s === '기부/헌금') return res('기부/헌금', false, '뱅크샐러드 분류');
     if (t.c === '금융' || !isCat(t.c)) {
       const k = keyword(t.merchant), f = keyword(t.c);
       if (k) return res(k, false, '사용처 이름으로 분류');
@@ -380,6 +381,12 @@
       last: cur.reduce((m, t) => t.date > m ? t.date : m, ''), partial: curFull.length < monthsOf(period).length,
       saving: rows.filter(r => r.verdict === 'over' || r.verdict === 'watch').reduce((s, r) => s + r.diff, 0) };
   }
+  function loanStats(state, period, person) { // 낸 이자와 갚은 원금
+    const a = state.tx.filter(t => (!person || t.person === person) && (t.cat === '대출이자' || t.cat === '대출원금')), set = new Set(monthsOf(period)), dates = a.map(t => t.date).sort();
+    const sum = f => { const x = a.filter(f), s = c => x.filter(t => t.cat === c).reduce((v, t) => v - t.amount, 0), i = s('대출이자'), p = s('대출원금'); return { interest: i, principal: p, total: i + p, n: x.filter(t => !t.part).length }; };
+    return { any: a.length > 0, from: dates[0] || '', to: dates[dates.length - 1] || '', period: sum(t => set.has(t.date.slice(0, 7))), year: sum(t => t.date.startsWith(period.slice(0, 4))), all: sum(() => true),
+      years: [...new Set(dates.map(x => x.slice(0, 4)))].map(y => ({ y, ...sum(t => t.date.startsWith(y)) })) };
+  }
   function allPeriods(state, t) { return [...new Set(state.tx.filter(x => G[x.cat] !== 'none').map(x => toPeriod(x.date.slice(0, 7), t)))].sort(); }
   function defaultMonth(state) { const f = [...fullMonths(state.tx)]; return f.length ? f[f.length - 1] : (allPeriods(state, 'm').pop() || null); }
   function watchStats(state, w, period, person) {
@@ -401,6 +408,8 @@
     if (s.plan === undefined) s.plan = DEFAULT_PLAN();
     if (s.uploads === undefined) s.uploads = {};
     if (s.files === undefined) s.files = [];
+    // 전에는 기부가 경조/선물 안에 들어 있었음. 직접 고친 내역은 세부 항목이 비어 있어 바뀌지 않음
+    if (Array.isArray(s.tx)) for (const t of s.tx) if (isObj(t) && t.cat === '경조/선물' && t.sub === '기부/헌금') { t.cat = '기부/헌금'; t.sub = ''; }
     return s;
   }
   function planYears(s, year) {
@@ -468,6 +477,6 @@
   }
   const empty = () => upgrade({ v: 2, people: [{ id: 'p1', name: '나', real: '' }, { id: 'p2', name: '남편', real: '' }], tx: [], rules: {}, watch: [], loans: [] });
 
-  return { PIPES, WORK, JOINT, upgrade, planYears, segments, planSummary, parseFileName, uploadDue, GROUPS, GROUP_NAMES, G, EXCLUDE, LOAN, UNKNOWN, NOCARD, SPOUSE, AUTO_AFTER, isCat, norm, keyOf, keyword, parseDate, parseAmount, detect, extract, isBankSalad, readBankSalad, readLoans,
+  return { loanStats, PIPES, WORK, JOINT, upgrade, planYears, segments, planSummary, parseFileName, uploadDue, GROUPS, GROUP_NAMES, G, EXCLUDE, LOAN, UNKNOWN, NOCARD, SPOUSE, AUTO_AFTER, isCat, norm, keyOf, keyword, parseDate, parseAmount, detect, extract, isBankSalad, readBankSalad, readLoans,
     fromGeneric, splitDuplicates, buildReview, learn, learnFromReview, commit, typeOf, monthsOf, addMonths, toPeriod, shift, label, fullMonths, summarize, allPeriods, defaultMonth, watchStats, validState, empty, dayDiff };
 });

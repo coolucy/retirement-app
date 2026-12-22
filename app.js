@@ -56,11 +56,20 @@
       <div class="scroll"><table><thead><tr><th>항목</th>${many ? head : ''}<th class="n">합계</th>${ui.type === 'm' ? '' : '<th class="n">한 달 평균</th>'}<th class="n">평소와 차이</th><th>판단</th></tr></thead><tbody>
       ${s.rows.map(r => { const v = VERDICT[r.verdict]; return `<tr><td><button class="link" data-act="open" data-v="${esc(r.cat)}" aria-expanded="${ui.open === r.cat}">${esc(r.cat)}</button></td>${cells(r)}<td class="n"><b>${won(r.total)}</b></td>${ui.type === 'm' ? '' : `<td class="n">${r.avg == null ? '–' : won(r.avg)}</td>`}<td class="n">${r.diff == null ? '–' : sign(r.diff)}</td><td><span class="tag ${v[0]}">${r.top ? '절약 1순위' : v[1]}</span></td></tr>${ui.open === r.cat ? `<tr class="detail"><td colspan="${cols}">${drill(s, r.cat)}</td></tr>` : ''}`; }).join('') || `<tr><td colspan="${cols}">지출이 없습니다.</td></tr>`}
       </tbody><tfoot><tr><td>합계</td>${foot('spend')}<td class="n">${won(s.spend)}</td><td colspan="${ui.type === 'm' ? 2 : 3}"></td></tr></tfoot></table></div></section>
+    ${loanView()}
     <section><h2>아낄 수 있는 곳</h2>${cut.length ? `<p>평소 수준으로만 돌아가도 <b>한 달에 약 ${won(s.saving)}원</b>을 아낄 수 있습니다: ${cut.slice(0, 3).map(r => `${esc(r.cat)} ${won(r.diff)}원`).join(', ')}</p>` : `<p>${s.nBase && s.nFull ? '평소보다 눈에 띄게 늘어난 항목이 없습니다.' : '비교할 자료가 부족해 아직 판단하지 않았습니다.'}</p>`}
       ${watch.length ? `<div class="scroll" style="margin-top:10px"><table><thead><tr><th>줄이고 싶은 지출</th><th class="n">${C.label(ui.period)}</th><th class="n">${ui.period.slice(0, 4)}년 합계</th><th class="n">최근 12개월</th><th class="n">한 달 한도</th><th></th></tr></thead><tbody>${watch.map(({ w, x, months }) => `<tr><td>${esc(w.name)}</td><td class="n">${won(x.period)} (${x.n}번)</td><td class="n">${won(x.year)}</td><td class="n">${won(x.last12)}</td><td class="n">${w.limit ? won(w.limit) : '정하지 않음'}</td><td>${w.limit ? (x.period > w.limit * months ? `<span class="tag over">${won(x.period - w.limit * months)}원 넘음</span>` : '<span class="tag">한도 안</span>') : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
       <button class="btn small" data-act="view" data-v="rules" style="margin-top:12px">줄이고 싶은 지출 관리</button></section>
     <section><h2>수입</h2><div class="scroll"><table><thead><tr><th>항목</th>${many ? head : ''}<th class="n">합계</th></tr></thead><tbody>${s.incomeRows.map(r => `<tr><td>${esc(r.cat)}</td>${cells(r)}<td class="n"><b>${won(r.total)}</b></td></tr>`).join('') || `<tr><td colspan="${cols}">수입이 없습니다.</td></tr>`}</tbody><tfoot><tr><td>합계</td>${foot('income')}<td class="n">${won(s.income)}</td></tr></tfoot></table></div></section>
     ${trend()}`;
+  }
+  function loanView() {
+    const L = C.loanStats(S, ui.period, ui.person); if (!L.any) return '';
+    const row = (n, x, sum) => `<tr${sum ? ' class="sum"' : ''}><td>${n}</td><td class="n">${won(x.interest)}</td><td class="n">${won(x.principal)}</td><td class="n"><b>${won(x.total)}</b></td><td class="n">${x.n}번</td></tr>`;
+    const left = S.loans.filter(l => !ui.person || l.person === ui.person);
+    return `<section><h2>대출 상환</h2><div class="scroll"><table><thead><tr><th>기간</th><th class="n">낸 이자</th><th class="n">갚은 원금</th><th class="n">합계</th><th class="n">횟수</th></tr></thead><tbody>${row(C.label(ui.period), L.period)}${ui.type === 'y' ? '' : row(ui.period.slice(0, 4) + '년', L.year)}${row(`올린 내역 전체<div class="sub">${L.from} ~ ${L.to}</div>`, L.all, true)}</tbody></table></div>
+    ${left.map(l => `<p style="margin-top:10px">${esc(l.bank)} 남은 대출 <b>${won(l.balance)}원</b>${l.rate ? `, 금리 ${l.rate}%` : ''}${l.due ? `, 만기 ${esc(l.due)}` : ''}</p>`).join('')}
+    <p class="sub">이자는 지출에 들어가고, 원금은 빚을 줄인 돈이라 지출에 넣지 않습니다. 한 번에 100만원 넘게 낸 날은 100만원 단위를 원금, 나머지를 이자로 나눈 추정이라 은행 기록과 조금 다를 수 있습니다.</p></section>`;
   }
   function drill(s, cat) {
     const m = {}; for (const t of s.txs) if (t.cat === cat) { const k = C.norm(t.merchant), o = m[k] || (m[k] = { name: t.merchant, sub: t.sub, n: 0, v: 0 }); o.n++; o.v -= t.amount; }
@@ -276,6 +285,8 @@
       const ps = C.allPeriods(S, t).map(p => [p, C.summarize(S, p, ui.person)]), cats = C.GROUPS.spend.filter(c => ps.some(([, x]) => x.rows.some(r => r.cat === c)));
       add(n, [['기간', '수입', '지출', '플러스/마이너스', '저축·투자', ...cats], ...ps.map(([p, x]) => [C.label(p), x.income, x.spend, x.net, x.save, ...cats.map(c => (x.rows.find(r => r.cat === c) || { total: 0 }).total)])], [16, 14, 14, 16, 14, ...cats.map(() => 13)]);
     }
+    const ln = C.loanStats(S, ui.period, ui.person);
+    if (ln.any) add('대출 상환', [['기간', '낸 이자', '갚은 원금', '합계', '횟수'], [C.label(ui.period), ln.period.interest, ln.period.principal, ln.period.total, ln.period.n], [], ...ln.years.map(x => [x.y + '년', x.interest, x.principal, x.total, x.n]), ['올린 내역 전체', ln.all.interest, ln.all.principal, ln.all.total, ln.all.n]], [20, 14, 14, 14, 8]);
     const pl = C.planSummary(S, +today().slice(0, 4));
     if (S.pipes.length) add('은퇴 준비', [...(pl.score == null ? [] : [[pl.missing.length ? '임시 점수' : '통합 점수', pl.score], ...pl.parts.map(p => [`${p.name} (${p.max}점 만점)`, p.score]), []]), ['소득원', '누구', '월 금액', '시작 나이', '끝 나이', '메모'], ...S.pipes.map(p => [p.kind, owner(p.owner), p.monthly, p.start, p.end == null ? '평생' : p.end, p.name]), [], [`${S.people[0].name} 나이`, '소득', '월 합계', '생활비와 차이'], ...pl.segs.map(g => [`${g.from.age}~${g.to.age}세`, Object.keys(g.from.by).join(', '), g.from.total, S.plan.living ? g.from.gap : ''])], [24, 30, 14, 14, 12, 20]);
     add('상세 내역', [['날짜', '시간', '사람', '내용', '금액', '묶음', '분류', '세부', '결제수단', '메모'], ...s.txs.slice().sort((a, b) => a.date.localeCompare(b.date)).map(t => [t.date, t.time, pname(t.person), mask(t.merchant), t.amount, C.GROUP_NAMES[C.G[t.cat]], t.cat, t.sub, t.pay, t.memo])], [12, 10, 8, 30, 14, 12, 18, 14, 24, 20]);
