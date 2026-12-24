@@ -444,7 +444,7 @@
       const due = f.due * months.length; return { name: m.name, paid, premium, total: paid + premium, due, diff: paid + premium - due, by };
     });
     // 대신 낸 보험료를 보험마다 나눠, 정산에 넣지 않은 달까지 모두 보여 주기 위한 표
-    const cover = f.members.flatMap(m => m.premiums.map(p => ({ p, name: p.name || p.match, member: m.name, counted: 0, all: 0, by: {} })));
+    const cover = f.members.flatMap(m => m.premiums.map(p => ({ p, name: p.name || p.match, info: p.info || '', member: m.name, counted: 0, all: 0, by: {} })));
     for (const t of own) if (t.amount < 0 && !inFund(s, t)) for (const m of f.members) {
       const c = cover.find(c => c.member === m.name && has([c.p.match], t) && (!c.p.amount || c.p.amount === -t.amount)); if (!c) continue;
       const k = t.date.slice(0, 7); c.by[k] = (c.by[k] || 0) - t.amount; c.all -= t.amount; if (months.includes(k)) c.counted -= t.amount;
@@ -454,7 +454,7 @@
       allMonths: [...new Set([...months, ...members.flatMap(m => Object.keys(m.by))])].sort() };
   }
   const validFund = (f, people) => f === null || (isObj(f) && people.some(p => p.id === f.person) && str(f.name) && str(f.pay) && !!f.pay && /^\d{4}-(0[1-9]|1[0-2])$/.test(f.start) && Number.isFinite(f.due) && f.due > 0 && isObj(f.assign) && Object.values(f.assign).every(str) && Array.isArray(f.members) && f.members.length > 0
-    && new Set(f.members.map(m => m && m.name)).size === f.members.length && f.members.every(m => isObj(m) && str(m.name) && !!m.name && Array.isArray(m.keys) && m.keys.every(str) && Array.isArray(m.premiums) && m.premiums.every(p => isObj(p) && (p.name === undefined || str(p.name)) && str(p.match) && !!norm(p.match) && Number.isFinite(p.amount))));
+    && new Set(f.members.map(m => m && m.name)).size === f.members.length && f.members.every(m => isObj(m) && str(m.name) && !!m.name && Array.isArray(m.keys) && m.keys.every(str) && Array.isArray(m.premiums) && m.premiums.every(p => isObj(p) && (p.name === undefined || str(p.name)) && (p.info === undefined || str(p.info)) && str(p.match) && !!norm(p.match) && Number.isFinite(p.amount))));
 
   // 기억한 분류를 바꿀 때 함께 바꿀 수 있는 지난 내역. 합계에서 뺀 취소 거래 등은 건드리지 않음
   const ruleTxs = (s, key, cat) => isCat(cat) ? s.tx.filter(t => (own(s.rules, amtKeyOf(t)) ? amtKeyOf(t) : keyOf(t)) === key && t.cat !== cat && t.cat !== EXCLUDE && !t.part && t.cat !== '대출이자' && t.cat !== '대출원금') : [];
