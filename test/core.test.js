@@ -216,3 +216,18 @@ test('꾸민 엑셀을 다시 읽으면 값이 같음', async () => {
   const u = await Xls.build([Xls.auto('표 하나', [['항목', '금액', '비중'], ['가 & <나>', 1234.4, '12.5%'], ['합계', -5, '100%']], [10, 10, 10]), { name: '둘', rows: [[{ v: 3, s: 'num', f: '1+2' }]], widths: [9], filter: 1 }]);
   const w = X.read(u); A.deepEqual(w.SheetNames, ['표 하나', '둘']); A.deepEqual(X.utils.sheet_to_json(w.Sheets['표 하나'], { header: 1 }), [['항목', '금액', '비중'], ['가 & <나>', 1234, 0.125], ['합계', -5, 1]]); A.equal(w.Sheets['둘'].A1.f, '1+2');
 });
+test('고정비 찾기와 만약에 계산', () => {
+  const s = C.empty(), a = (m, d, merchant, cat, amount, person = 'p1') => s.tx.push({ id: nid(), person, date: `2026-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`, time: '', merchant, cat, amount, ty: '', pay: '', memo: '', src: 'bs' });
+  for (let m = 1; m <= 6; m++) { a(m, 1, '회사', '근로소득', 3000000); a(m, 5, `가나손${100 + m}`, '보험', m < 4 ? -50000 : -60000); a(m, 7, '은행', '대출이자', -100000); a(m, 9, '아파트관리비', '주거/통신', -100000 - m * 30000); a(m, 11, '들쭉날쭉', '식비', -10000 * m * m); a(m, 20, '배우자', C.SPOUSE, -1000000); a(m, 28, '적금', '저축', -200000); for (let d = 10; d < 20; d++) a(m, d, '버스', '교통', -1500); }
+  let r = C.fixedCosts(s); const k = n => r.rows.find(x => x.kind === n); A.equal(k('보험').total, 60000); A.equal(k('대출이자').total, 100000); A.equal(k('관리비·공과금').total, 250000); A.equal(k('가족에게 보내는 돈').total, 1000000); A.equal(k('저축·연금').total, 200000); A.equal(k('그 밖의 정기 결제').total, 0); A.equal(r.must, 410000);
+  s.fixed.off.push(k('보험').list[0].id); s.fixed.add.push({ id: 'm1', name: '인터넷', kind: '핸드폰·통신', amount: 30000, person: 'p1' }); A.ok(C.validState(s)); r = C.fixedCosts(s); A.equal(r.must, 380000); A.equal(r.off.length, 1);
+  s.fixed = { off: [], add: [] }; s.worth.push({ person: 'p1', date: '2026-06-30', items: [{ cls: '입출금', name: 'ㄱ', value: 5000000 }, { cls: '주식·ETF', name: 'ㄴ', value: 20000000 }], invest: [], debts: [{ bank: '', name: '', balance: 10000000 }] });
+  const w = C.whatIf(s, { who: 'p1', drop: 0.5, loan: 'pay', span: 3 }), food = (160000 + 250000 + 360000) / 3, out = 60000 + 250000 + food + 15000 + 1000000; A.equal(w.pool, 5000000); A.ok(Math.abs(w.out - out) < 1); A.equal(w.inc, 0); A.ok(Math.abs(w.left - 5000000 / out) < 0.01);
+  A.equal(C.whatIf(s, { who: 'none' }).left, Infinity); A.equal(C.whatIf(s, { who: 'p1', loan: 'keep' }).pool, 25000000); A.ok(Math.abs(C.whatIf(s, { who: 'p1', drop: 0.5, span: 3, cuts: { [C.SPOUSE]: 1 } }).out - (out - 1000000)) < 1);
+  s.tx.push({ ...s.tx[0], id: nid(), person: 'p2' }); A.equal(C.fixedCosts(s).rows[4].total, 0);
+});
+test('돌아온 보험료와 우연히 반복된 소비는 고정비에서 뺌', () => {
+  const s = C.empty(), a = (m, d, merchant, cat, amount) => s.tx.push({ id: nid(), person: 'p1', date: `2026-0${m}-${d}`, time: '', merchant, cat, amount, ty: '', pay: '', memo: '', src: 'bs' });
+  for (let m = 1; m <= 5; m++) { a(m, '01', '회사', '근로소득', 3000000); a(m, 10, '가나손0' + (100 + m), '보험', -40000); a(m, 12, '가나손해보험', '기타수입', 40000); a(m, 10, '가나손0' + (200 + m), '보험', -30000); a(m, 15, '동네국수', '식비', -7000); a(m, 28, '미래11-0' + (10 + m), '생활', -14000); }
+  const r = C.fixedCosts(s); A.equal(r.backSum, 160000); A.equal(r.rows[3].total, 44000); A.equal(r.total, 44000); A.equal(C.whatIf(s, { who: 'p1' }).rows.find(x => x.cat === '보험').avg, 30000);
+});

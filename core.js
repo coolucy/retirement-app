@@ -46,7 +46,7 @@
 
   const SALARY = /급여|월급|상여|인센티브|성과급|연말정산/;
   const INSURER = /손보|손해보험|생명보험|화재|보험/;
-  const PREMIUM = /^(교보|메리츠|삼성|한화|DB|KB|현대|흥국|동양|신한|라이나|농협|롯데|AIA)[^\d]{0,6}\d{2}-\d{3}$/i; // 보험료 자동이체 표기: 회사+월-회차
+  const PREMIUM = /^(교보|미래|메리츠|삼성|한화|DB|KB|현대|흥국|동양|신한|라이나|농협|롯데|AIA)[^\d]{0,6}\d{2}-\d{3}$/i; // 보험료 자동이체 표기: 회사+월-회차
 
   function norm(s) {
     return String(s == null ? '' : s).normalize('NFKC').toUpperCase()
@@ -551,6 +551,8 @@
     if (s.cash === undefined) s.cash = [];
     if (s.alias === undefined) s.alias = [];
     if (s.fund === undefined) s.fund = null;
+    if (s.fixed === undefined) s.fixed = { off: [], add: [] };
+    if (s.what === undefined) s.what = {};
     if (s.worth === undefined) s.worth = [];
     if (!s.fixIns) { s.fixIns = true; if (Array.isArray(s.tx)) for (const t of s.tx) if (isObj(t) && t.ty === '이체' && t.cat === EXCLUDE && t.amount > 0 && INSURER.test(t.merchant)) t.cat = '기타수입'; } // 보험금이 내 계좌 이동으로 빠져 있던 것
     // 전에는 기부가 경조/선물 안에 들어 있었음. 직접 고친 내역은 세부 항목이 비어 있어 바뀌지 않음
@@ -610,8 +612,65 @@
     }).filter(x => x.days > 31);
   }
 
+  /* ---- 고정비: 매달 비슷하게 나가는 돈 ---- */
+  const KINDS = ['대출이자', '관리비·공과금', '핸드폰·통신', '보험', '가족에게 보내는 돈', '저축·연금', '후원·회비', '그 밖의 정기 결제'];
+  const median = a => { const b = a.slice().sort((x, y) => x - y), i = b.length >> 1; return b.length % 2 ? b[i] : (b[i - 1] + b[i]) / 2; };
+  const BILL = /관리비|가스|전기|한전|한국전력|수도|난방|열병합/, PHONE = /SKT|SK텔|SK브로|텔레콤|유플러스|LGU|알뜰폰|통신|^KT|인터넷/;
+  function kindOf(t) {
+    const n = norm(t.merchant), g = G[t.cat]; if (t.cat === '대출이자') return KINDS[0]; if (t.cat === '보험') return KINDS[3]; if (g === 'spouse') return KINDS[4]; if (g === 'save') return KINDS[5]; if (t.cat === '기부/헌금') return KINDS[6];
+    if (PREMIUM.test(String(t.merchant).trim())) return KINDS[3]; if (BILL.test(n)) return KINDS[1]; return t.cat === '주거/통신' && PHONE.test(n) ? KINDS[2] : KINDS[7];
+  }
+  // 보험료를 낸 뒤 며칠 안에 같은 보험사에서 같은 금액이 돌아온 것. 나간 것과 들어온 것 둘 다 돌려줌
+  function returned(txs) {
+    const out = new Set(), back = txs.filter(t => t.amount > 0 && INSURER.test(t.merchant));
+    for (const t of txs) if (t.amount < 0 && t.cat === '보험') { const b = back.find(x => !out.has(x.id) && x.person === t.person && x.amount === -t.amount && x.date >= t.date && dayDiff(x.date, t.date) <= 7 && norm(x.merchant).slice(0, 2) === norm(t.merchant).slice(0, 2)); if (b) { out.add(t.id); out.add(b.id); } }
+    return out;
+  }
+  const DAILY = ['식비', '카페/간식', '생활', '온라인쇼핑', '패션/쇼핑', '뷰티/미용', '교통', '여행/숙박']; // 우연히 비슷한 금액이 되기 쉬워 더 엄하게 봄
+  function fixedCosts(state, person) {
+    const back = returned(state.tx); let backSum = 0;
+    const list = [], has = id => state.tx.some(t => t.person === id), months = new Set();
+    for (const p of state.people) if (!person || p.id === person) {
+      const own = state.tx.filter(t => t.person === p.id), win = [...fullMonths(own)].slice(-12), m = {}; win.forEach(x => months.add(x));
+      for (const t of own) { // 보험료처럼 이름 끝 숫자만 매달 바뀌는 것은 숫자를 떼고 묶음
+        if (t.amount < 0 && back.has(t.id) && win.includes(t.date.slice(0, 7))) { backSum -= t.amount; continue; }
+        if (t.amount >= 0 || t.part || t.cat === EXCLUDE || t.cat === '대출원금' || t.cat === NOCARD || !win.includes(t.date.slice(0, 7))) continue;
+        if (G[t.cat] === 'spouse' && !person && state.people.some(q => q.id !== p.id && has(q.id))) continue; // 양쪽 내역이 다 있으면 집 안에서 돈 것
+        const k = keyOf(t), cut = k.replace(/\d+$/, ''), key = t.cat === '대출이자' ? '대출이자|' + k : cut.replace(/\d/g, '').length > 1 ? cut : k; (m[key] = m[key] || []).push(t);
+      }
+      for (const key in m) {
+        const a = m[key].sort((x, y) => x.date < y.date ? -1 : 1), by = {}; for (const t of a) by[t.date.slice(0, 7)] = (by[t.date.slice(0, 7)] || 0) - t.amount;
+        const ms = win.filter(x => by[x]), v = ms.map(x => by[x]), mid = median(v), last = a[a.length - 1], bill = ['대출이자', '보험', '주거/통신'].includes(last.cat) || BILL.test(norm(last.merchant));
+        if (ms.length < (DAILY.includes(last.cat) && kindOf(last) === KINDS[7] ? 6 : 3) || ms.length / (win.length - win.indexOf(ms[0])) < 0.75 || !win.slice(-2).some(x => by[x]) || a.length / ms.length > 2.2 || (!bill && v.filter(x => Math.abs(x / mid - 1) <= 0.15).length < ms.length * 0.6)) continue;
+        list.push({ id: p.id + '|' + key, person: p.id, name: last.merchant, cat: last.cat, kind: kindOf(last), amount: median(v.slice(-3)), per: Math.max(1, Math.round(a.length / ms.length)), day: Math.round(median(a.map(t => +t.date.slice(8)))), n: ms.length, sum: v.reduce((x, y) => x + y, 0) });
+      }
+    }
+    const off = new Set(state.fixed.off), manual = state.fixed.add.filter(x => !person || x.person === person).map(x => ({ ...x, manual: true })), on = [...list.filter(x => !off.has(x.id)), ...manual];
+    const rows = KINDS.map(k => { const l = on.filter(x => x.kind === k).sort((x, y) => y.amount - x.amount); return { kind: k, list: l, total: l.reduce((v, x) => v + x.amount, 0) }; }), T = f => rows.filter(f).reduce((v, r) => v + r.total, 0);
+    return { rows, backSum, off: list.filter(x => off.has(x.id)), months: [...months].sort(), total: T(() => true), must: T(r => r.kind !== KINDS[4] && r.kind !== KINDS[5]) };
+  }
+
+  /* ---- 만약에: 월급이 끊기면 모아 둔 돈으로 얼마나 버티나 ---- */
+  const EASY = ['카페/간식', '온라인쇼핑', '패션/쇼핑', '뷰티/미용', '문화/여가', '여행/숙박', '기타'];
+  function whatIf(state, o) {
+    const months = [...fullMonths(state.tx)].slice(-(o.span || 12)), w = worthNow(state); if (!months.length) return null;
+    const set = new Set(months), back = returned(state.tx), cur = state.tx.filter(t => set.has(t.date.slice(0, 7)) && !back.has(t.id)), n = months.length, sum = f => cur.filter(f).reduce((v, t) => v + t.amount, 0) / n, pay = o.loan !== 'keep';
+    const WORKS = ['근로소득', '사업소득'], work = state.people.map(p => { const v = sum(t => t.person === p.id && WORKS.includes(t.cat)); return { id: p.id, name: p.name, avg: v, now: o.who === 'all' || o.who === p.id ? 0 : v }; });
+    const other = sum(t => (G[t.cat] === 'income' && !WORKS.includes(t.cat)) || (t.cat === UNKNOWN && t.amount > 0)), rows = [], add = (cat, group, avg, cut) => { if (avg < 1) return; const loan = pay && w && w.debt > 0 && (cat === '대출이자' || cat === '대출원금'), c = loan ? 1 : cut; rows.push({ cat, group, avg, cut: c, loan, after: avg * (1 - c) }); };
+    const cutOf = (c, d) => { const v = o.cuts && Object.prototype.hasOwnProperty.call(o.cuts, c) ? Number(o.cuts[c]) : d; return [0, 0.5, 1].includes(v) ? v : d; };
+    for (const c of GROUPS.spend) add(c, EASY.includes(c) ? 'easy' : 'must', -sum(t => t.cat === c), cutOf(c, 0));
+    const man = state.fixed.add.reduce((v, x) => v + (x.kind === KINDS[5] ? 0 : x.amount), 0); add('직접 넣은 고정비', 'must', man, 0);
+    add(SPOUSE, 'ask', -sum(t => t.cat === SPOUSE), cutOf(SPOUSE, 0)); add(UNKNOWN, 'ask', -sum(t => t.cat === UNKNOWN && t.amount < 0), cutOf(UNKNOWN, 0));
+    for (const c of GROUPS.save) add(c, 'stop', -sum(t => t.cat === c), cutOf(c, 1)); add('대출원금', 'stop', -sum(t => t.cat === '대출원금'), cutOf('대출원금', 1));
+    const cls = c => w ? w.items.filter(i => i.cls === c).reduce((v, i) => v + i.value, 0) : 0, cash = cls(ASSETS[0]) + cls(ASSETS[1]), stock = cls(ASSETS[2]) * (1 - (o.drop || 0)), debt = w ? w.debt : 0, sev = Math.max(0, Number(o.sev) || 0);
+    const out = rows.reduce((v, r) => v + r.after, 0), inc = work.reduce((v, x) => v + x.now, 0) + (o.extra ? other : 0), gap = out - inc, pool = cash + stock + sev - (pay ? debt : 0), last = g => g <= 0 ? Infinity : Math.max(0, pool) / g;
+    const easy = rows.filter(r => r.group === 'easy').reduce((v, r) => v + r.after, 0) / 2;
+    return { months, rows, work, other, cash, stock, debt, sev, out, inc, gap, pool, pay, left: last(gap), cashLeft: gap <= 0 ? Infinity : (cash + sev) / gap, easy, easyLeft: last(gap - easy), worth: w };
+  }
+
   function validState(s) {
     return isObj(s) && s.v === 2 && Array.isArray(s.people) && s.people.length > 0 && Array.isArray(s.tx) && isObj(s.rules) && Array.isArray(s.watch) && Array.isArray(s.loans)
+      && isObj(s.what) && isObj(s.fixed) && Array.isArray(s.fixed.off) && s.fixed.off.every(str) && Array.isArray(s.fixed.add) && s.fixed.add.every(x => isObj(x) && str(x.id) && str(x.name) && KINDS.includes(x.kind) && Number.isFinite(x.amount) && x.amount > 0 && s.people.some(p => p.id === x.person))
       && validFund(s.fund, s.people) && Array.isArray(s.alias) && s.alias.every(a => isObj(a) && str(a.match) && norm(a.match).length > 1 && str(a.name) && !!norm(a.name))
       && s.people.every(p => isObj(p) && /^\w+$/.test(p.id) && str(p.name) && (p.birth == null || Number.isInteger(p.birth)))
       && Array.isArray(s.pipes) && isObj(s.plan) && isObj(s.uploads) && Array.isArray(s.worth) && s.worth.every(w => isObj(w) && s.people.some(p => p.id === w.person) && /^\d{4}-\d\d-\d\d$/.test(w.date) && Array.isArray(w.items) && Array.isArray(w.invest) && Array.isArray(w.debts) && w.items.every(i => isObj(i) && str(i.cls) && str(i.name) && Number.isFinite(i.value)) && w.invest.every(i => isObj(i) && str(i.broker) && str(i.name) && Number.isFinite(i.cost) && Number.isFinite(i.value)) && w.debts.every(i => isObj(i) && str(i.bank) && str(i.name) && Number.isFinite(i.balance)))
@@ -624,6 +683,6 @@
   }
   const empty = () => upgrade({ v: 2, people: [{ id: 'p1', name: '나', real: '' }, { id: 'p2', name: '남편', real: '' }], tx: [], rules: {}, watch: [], loans: [] });
 
-  return { ASSETS, amountOf, amtKeyOf, canSplit, splitByAmount, learnAmount, inFund, fundStats, investStats, pipeAssets, aliasOf, aliasView, ruleTxs, INCHECK, catOf, groupOf, inPeriod, addDays, pieData, readWorth, worthNow, readCash, lostMoves, loanStats, PIPES, WORK, JOINT, upgrade, planYears, segments, planSummary, parseFileName, uploadDue, GROUPS, GROUP_NAMES, G, EXCLUDE, LOAN, UNKNOWN, NOCARD, SPOUSE, AUTO_AFTER, isCat, norm, keyOf, keyword, parseDate, parseAmount, detect, extract, isBankSalad, readBankSalad, readLoans,
+  return { KINDS, fixedCosts, whatIf, ASSETS, amountOf, amtKeyOf, canSplit, splitByAmount, learnAmount, inFund, fundStats, investStats, pipeAssets, aliasOf, aliasView, ruleTxs, INCHECK, catOf, groupOf, inPeriod, addDays, pieData, readWorth, worthNow, readCash, lostMoves, loanStats, PIPES, WORK, JOINT, upgrade, planYears, segments, planSummary, parseFileName, uploadDue, GROUPS, GROUP_NAMES, G, EXCLUDE, LOAN, UNKNOWN, NOCARD, SPOUSE, AUTO_AFTER, isCat, norm, keyOf, keyword, parseDate, parseAmount, detect, extract, isBankSalad, readBankSalad, readLoans,
     fromGeneric, splitDuplicates, buildReview, learn, learnFromReview, commit, typeOf, monthsOf, addMonths, toPeriod, shift, label, fullMonths, summarize, allPeriods, defaultMonth, watchStats, validState, empty, dayDiff };
 });
