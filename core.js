@@ -349,7 +349,7 @@
     return [...groups.values()].sort((a, b) => b.ask - a.ask || Math.abs(b.total) - Math.abs(a.total));
   }
   // 한 줄에 여러 금액이 섞여 있으면 금액마다 한 줄로 나눔
-  const canSplit = g => !g.special && !g.amtRule && g.items.every(t => t.ty === '이체');
+  const canSplit = g => !g.special && !g.amtRule;
   function splitByAmount(g) {
     const m = new Map(); for (const t of g.items) { const k = amountOf(t); if (!m.has(k)) m.set(k, []); m.get(k).push(t); }
     return [...m.entries()].sort((a, b) => b[0] - a[0]).map(([, items]) => ({ ...g, items, total: items.reduce((s, t) => s + t.amount, 0), split: true }));

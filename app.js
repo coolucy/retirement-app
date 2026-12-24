@@ -355,12 +355,12 @@
   }
   async function changeTx(id, cat) {
     const L = V().tx, t = L.find(x => x.id === id), key = C.keyOf(t), near = L.filter(x => x !== t && x.cat === t.cat && !x.part && C.keyOf(x) === key && x.person === t.person && x.cat !== '대출이자');
-    const own = x => !x.ids && Object.prototype.hasOwnProperty.call(S.rules, C.amtKeyOf(x)), pay = t.ty === '이체' && !t.ids, amt = C.amountOf(t), sameAmt = near.filter(x => C.amountOf(x) === amt), same = near.filter(x => !own(x) || C.amountOf(x) === amt);
+    const own = x => !x.ids && Object.prototype.hasOwnProperty.call(S.rules, C.amtKeyOf(x)), pay = !t.ids, amt = C.amountOf(t), sameAmt = near.filter(x => C.amountOf(x) === amt), same = near.filter(x => !own(x) || C.amountOf(x) === amt);
     const no = [C.NOCARD, '대출이자', '대출원금'].includes(cat), past = n => n ? `저장된 다른 ${n}건도 바꾸고, ` : '';
     let how = 'name';
     if (pay || same.length) {
       how = await choose(`"${mask(t.merchant)}" ${won(amt)}원을 '${cat}'(으)로 바꿉니다. 어디까지 적용할까요?`, [
-        ...(pay && !no ? [['amt', `이름과 금액이 모두 같을 때만 (${won(amt)}원)`, past(sameAmt.length) + '앞으로도 이 금액이면 자동으로 분류합니다.']] : []),
+        ...(pay ? [['amt', `이름과 금액이 모두 같을 때만 (${won(amt)}원)`, past(sameAmt.length) + '앞으로도 이 금액이면 자동으로 분류합니다.']] : []),
         ['name', '이름이 같으면 금액과 상관없이 모두', past(same.length) + (no || cat === C.EXCLUDE ? '앞으로 올리는 내역에는 적용하지 않습니다.' : '앞으로도 이 분류를 제안합니다.')],
         ['one', '이번 한 건만', '기억하지 않습니다.']]);
       if (!how) return;

@@ -206,3 +206,7 @@ test('기억: 이름과 금액이 모두 같을 때만', () => {
   const st = C.empty(); st.rules = rules; st.tx = C.commit(mk(), 'p1', 'bs', nid); st.tx.forEach(t => { t.cat = '생활'; });
   A.equal(C.ruleTxs(st, C.keyOf(a), '식비').length, 1); A.equal(C.ruleTxs(st, C.amtKeyOf(a), '식비').length, 2); A.ok(C.validState(st));
 });
+test('기억: 카드·자동이체 지출도 금액별로', () => {
+  const rules = {}, a = T('지출', '생활', '', '아무가게', -70000), b = { ...a, amount: -11000 }, g = C.buildReview([a, b], ctx({ rules }));
+  A.ok(C.canSplit(g[0])); C.learnAmount(rules, a, '대출원금'); A.equal(one(a, { rules }).cat, '대출원금'); A.equal(one(b, { rules }).cat, '생활');
+});
