@@ -190,6 +190,7 @@ test('가족 통장: 내 통계에서 빠지고, 다 지난 달까지만 정산'
   s.worth.push({ person: 'p1', date: '2026-04-06', items: [{ cls: '입출금', name: '모임통장', value: 777 }, { cls: '입출금', name: '내통장', value: 100 }], invest: [], debts: [] }); s.cash = [{ person: 'p1', name: '모임통장', balance: 777, date: '2026-04-06' }]; A.ok(C.validState(s));
   let r = C.fundStats(s); A.equal(r.end, '2026-03'); A.deepEqual(r.members.map(m => [m.name, m.total, m.due, m.diff]), [['나', 46000, 40000, 6000], ['동생', 20000, 40000, -20000]]);
   A.equal(r.spent, 7000); A.equal(r.interest, 5); A.equal(r.balance, 777); A.equal(r.unknown.length, 1);
+  A.deepEqual(r.cover.map(c => [c.name, c.counted, c.all, Object.keys(c.by).length]), [['가나보험', 46000, 69000, 3]]); s.fund.members[0].premiums[0].name = '가'; A.equal(C.fundStats(s).cover[0].name, '가'); A.ok(C.validState(s));
   s.fund.assign[x] = '동생'; r = C.fundStats(s); A.equal(r.members[1].diff, 0); A.equal(r.unknown.length, 0);
   const v = C.aliasView(s); A.ok(v.tx.every(t => t.pay === '내통장')); A.equal(C.worthNow(v).assets, 100); A.equal(v.cash.length, 0); A.equal(C.summarize(v, '2026').income, 0); A.equal(C.summarize(v, '2026').unknown, 70009);
   A.ok(C.buildReview([{ date: '2026-04-07', time: '', ty: '이체', c: '이체', s: '', merchant: '홍길동', amount: 5, pay: '모임통장', memo: '' }], { rules: {}, people: s.people, person: 'p1', loans: [], fund: s.fund }).every(g => !g.ask));
