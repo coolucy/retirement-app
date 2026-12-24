@@ -288,6 +288,7 @@
   const BS = { '급여': '근로소득', '사업수입': '사업소득', '금융수입': '금융수입', '용돈': '기타수입', '기타수입': '기타수입' };
   function classify(t, ctx, pre) {
     const key = keyOf(t), r = own(ctx.rules, key), out = t.amount < 0, res = (cat, ask, why, x) => ({ cat, ask, why, ...x });
+    if (ctx.fund && t.pay === ctx.fund.pay && ctx.person === ctx.fund.person) return res(EXCLUDE, false, '따로 관리하는 가족 통장', { special: true });
     if (t.cancelled) return res(EXCLUDE, true, '취소된 거래', { special: true });
     if (pre.bills.has(t)) return pre.bills.get(t)
       ? res(EXCLUDE, false, '카드 사용 내역이 따로 있음', { special: true })
@@ -397,7 +398,12 @@
   /* ---- 바꾼 이름 ----
      저장된 원본은 그대로 두고 보여 줄 때만 이름을 바꿔 사람·달마다 한 건으로 합침. 다시 올려도 중복 확인이 되고 되돌릴 수 있음 */
   const aliasOf = (s, text) => { if (!s.alias || !s.alias.length) return null; const n = norm(text); return s.alias.find(a => n.includes(norm(a.match))) || null; };
+  const inFund = (s, t) => !!s.fund && t.person === s.fund.person && t.pay === s.fund.pay;
   function aliasView(s) {
+    if (s.fund) { // 가족이 함께 모으는 통장은 내 자산과 수입·지출에서 뺌
+      const f = s.fund, mine = (p, n) => !(p === f.person && n === f.pay);
+      s = { ...s, tx: s.tx.filter(t => !inFund(s, t)), cash: s.cash.filter(x => mine(x.person, x.name)), worth: s.worth.map(x => ({ ...x, items: x.items.filter(i => mine(x.person, i.name)) })) };
+    }
     if (!s.alias || !s.alias.length) return s;
     const by = new Map(), tx = [];
     for (const t of s.tx) {
@@ -410,6 +416,28 @@
     const near = n => aliasOf(s, n) || s.alias.find(x => norm(n) && norm(x.match).includes(norm(n)));
     return { ...s, tx: tx.filter(t => !t.ids || t.amount), watch: s.watch.map(x => { const y = near(x.name); return y ? { ...x, name: y.name } : x; }) };
   }
+  /* ---- 가족이 함께 모으는 통장 ----
+     낼 돈은 다 지난 달까지만 셈. 대신 낸 보험료도 그 달까지 넣고, 입금은 지금까지 들어온 것을 모두 넣음 */
+  function fundStats(s) {
+    const f = s.fund; if (!f) return null;
+    const own = s.tx.filter(t => t.person === f.person), all = own.filter(t => inFund(s, t)).sort((x, y) => (y.date + y.time).localeCompare(x.date + x.time)), from = f.start + '-01';
+    const full = [...fullMonths(own)].filter(m => m >= f.start), end = full[full.length - 1] || '', months = []; if (end) for (let m = f.start; m <= end; m = addMonths(m, 1)) months.push(m);
+    const isInt = t => t.amount > 0 && (t.ty === '수입' || /이자/.test(t.merchant)), has = (l, t) => l.some(k => norm(k) && norm(t.merchant).includes(norm(k)));
+    const who = t => { const x = f.assign[t.id]; if (x !== undefined) return f.members.some(m => m.name === x) ? x : ''; const m = f.members.find(y => has(y.keys, t)); return m ? m.name : ''; };
+    const rows = all.map(t => ({ t, before: t.date < from, kind: isInt(t) ? 'interest' : t.amount > 0 ? 'in' : who(t) ? 'back' : 'out', who: isInt(t) ? '' : who(t) })), live = rows.filter(r => !r.before);
+    const members = f.members.map(m => {
+      const by = {}, add = (t, v) => { const k = t.date.slice(0, 7); by[k] = (by[k] || 0) + v; }; let paid = 0, premium = 0;
+      for (const r of live) if (r.who === m.name) { paid += r.t.amount; add(r.t, r.t.amount); }
+      for (const t of own) if (end && t.amount < 0 && !inFund(s, t) && t.date >= from && t.date.slice(0, 7) <= end && m.premiums.some(p => has([p.match], t) && (!p.amount || p.amount === -t.amount))) { premium -= t.amount; add(t, -t.amount); }
+      const due = f.due * months.length; return { name: m.name, paid, premium, total: paid + premium, due, diff: paid + premium - due, by };
+    });
+    const sum = k => live.filter(r => r.kind === k).reduce((v, r) => v + r.t.amount, 0), snap = s.worth.filter(x => x.person === f.person).sort((x, y) => x.date < y.date ? 1 : -1)[0], bal = snap && snap.items.filter(i => i.name === f.pay);
+    return { months, end, members, rows, spent: -sum('out') || 0, interest: sum('interest'), unknown: live.filter(r => r.kind === 'in' && !r.who), balance: bal && bal.length ? bal.reduce((v, i) => v + i.value, 0) : null, date: snap ? snap.date : '',
+      allMonths: [...new Set([...months, ...members.flatMap(m => Object.keys(m.by))])].sort() };
+  }
+  const validFund = (f, people) => f === null || (isObj(f) && people.some(p => p.id === f.person) && str(f.name) && str(f.pay) && !!f.pay && /^\d{4}-(0[1-9]|1[0-2])$/.test(f.start) && Number.isFinite(f.due) && f.due > 0 && isObj(f.assign) && Object.values(f.assign).every(str) && Array.isArray(f.members) && f.members.length > 0
+    && new Set(f.members.map(m => m && m.name)).size === f.members.length && f.members.every(m => isObj(m) && str(m.name) && !!m.name && Array.isArray(m.keys) && m.keys.every(str) && Array.isArray(m.premiums) && m.premiums.every(p => isObj(p) && str(p.match) && !!norm(p.match) && Number.isFinite(p.amount))));
+
   // 기억한 분류를 바꿀 때 함께 바꿀 수 있는 지난 내역. 합계에서 뺀 취소 거래 등은 건드리지 않음
   const ruleTxs = (s, key, cat) => isCat(cat) ? s.tx.filter(t => t.cat !== cat && t.cat !== EXCLUDE && !t.part && t.cat !== '대출이자' && t.cat !== '대출원금' && keyOf(t) === key) : [];
 
@@ -504,6 +532,7 @@
     if (s.files === undefined) s.files = [];
     if (s.cash === undefined) s.cash = [];
     if (s.alias === undefined) s.alias = [];
+    if (s.fund === undefined) s.fund = null;
     if (s.worth === undefined) s.worth = [];
     if (!s.fixIns) { s.fixIns = true; if (Array.isArray(s.tx)) for (const t of s.tx) if (isObj(t) && t.ty === '이체' && t.cat === EXCLUDE && t.amount > 0 && INSURER.test(t.merchant)) t.cat = '기타수입'; } // 보험금이 내 계좌 이동으로 빠져 있던 것
     // 전에는 기부가 경조/선물 안에 들어 있었음. 직접 고친 내역은 세부 항목이 비어 있어 바뀌지 않음
@@ -565,7 +594,7 @@
 
   function validState(s) {
     return isObj(s) && s.v === 2 && Array.isArray(s.people) && s.people.length > 0 && Array.isArray(s.tx) && isObj(s.rules) && Array.isArray(s.watch) && Array.isArray(s.loans)
-      && Array.isArray(s.alias) && s.alias.every(a => isObj(a) && str(a.match) && norm(a.match).length > 1 && str(a.name) && !!norm(a.name))
+      && validFund(s.fund, s.people) && Array.isArray(s.alias) && s.alias.every(a => isObj(a) && str(a.match) && norm(a.match).length > 1 && str(a.name) && !!norm(a.name))
       && s.people.every(p => isObj(p) && /^\w+$/.test(p.id) && str(p.name) && (p.birth == null || Number.isInteger(p.birth)))
       && Array.isArray(s.pipes) && isObj(s.plan) && isObj(s.uploads) && Array.isArray(s.worth) && s.worth.every(w => isObj(w) && s.people.some(p => p.id === w.person) && /^\d{4}-\d\d-\d\d$/.test(w.date) && Array.isArray(w.items) && Array.isArray(w.invest) && Array.isArray(w.debts) && w.items.every(i => isObj(i) && str(i.cls) && str(i.name) && Number.isFinite(i.value)) && w.invest.every(i => isObj(i) && str(i.broker) && str(i.name) && Number.isFinite(i.cost) && Number.isFinite(i.value)) && w.debts.every(i => isObj(i) && str(i.bank) && str(i.name) && Number.isFinite(i.balance)))
       && Array.isArray(s.cash) && s.cash.every(c => isObj(c) && str(c.name) && str(c.date) && Number.isFinite(c.balance)) && Array.isArray(s.files) && s.files.every(f => isObj(f) && str(f.name) && str(f.from) && str(f.to) && str(f.at) && s.people.some(p => p.id === f.person)) && ['living', 'essential', 'cash'].every(k => Number.isFinite(s.plan[k])) && Array.isArray(s.plan.skip)
@@ -577,6 +606,6 @@
   }
   const empty = () => upgrade({ v: 2, people: [{ id: 'p1', name: '나', real: '' }, { id: 'p2', name: '남편', real: '' }], tx: [], rules: {}, watch: [], loans: [] });
 
-  return { investStats, pipeAssets, aliasOf, aliasView, ruleTxs, INCHECK, catOf, groupOf, inPeriod, addDays, pieData, readWorth, worthNow, readCash, lostMoves, loanStats, PIPES, WORK, JOINT, upgrade, planYears, segments, planSummary, parseFileName, uploadDue, GROUPS, GROUP_NAMES, G, EXCLUDE, LOAN, UNKNOWN, NOCARD, SPOUSE, AUTO_AFTER, isCat, norm, keyOf, keyword, parseDate, parseAmount, detect, extract, isBankSalad, readBankSalad, readLoans,
+  return { inFund, fundStats, investStats, pipeAssets, aliasOf, aliasView, ruleTxs, INCHECK, catOf, groupOf, inPeriod, addDays, pieData, readWorth, worthNow, readCash, lostMoves, loanStats, PIPES, WORK, JOINT, upgrade, planYears, segments, planSummary, parseFileName, uploadDue, GROUPS, GROUP_NAMES, G, EXCLUDE, LOAN, UNKNOWN, NOCARD, SPOUSE, AUTO_AFTER, isCat, norm, keyOf, keyword, parseDate, parseAmount, detect, extract, isBankSalad, readBankSalad, readLoans,
     fromGeneric, splitDuplicates, buildReview, learn, learnFromReview, commit, typeOf, monthsOf, addMonths, toPeriod, shift, label, fullMonths, summarize, allPeriods, defaultMonth, watchStats, validState, empty, dayDiff };
 });

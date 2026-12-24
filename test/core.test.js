@@ -181,3 +181,17 @@ test('증권사별 손익, 지난 파일 대비 변화, 소득원별 모인 금�
   A.deepEqual(v.brokers.map(b => [b.broker, b.gain, b.delta]), [['가증권', -250, -200], ['나증권', 0, -100]]); A.equal(v.win.gain + v.lose.gain, v.gain);
   A.deepEqual(C.pipeAssets(s), { '배당주·배당 ETF': 700, '개인연금': 50, '퇴직연금': 30, '리츠·채권': 20 });
 });
+
+test('가족 통장: 내 통계에서 빠지고, 다 지난 달까지만 정산', () => {
+  const s = C.empty(), a = (date, amount, merchant, pay = '모임통장', ty = '이체') => { const id = nid(); s.tx.push({ id, person: 'p1', date, time: '', merchant, ty, cat: C.UNKNOWN, amount, raw: amount, pay, memo: '', src: 'bs' }); return id; };
+  a('2026-01-01', -10, '가게', '내통장'); a('2026-01-20', 90000, '홍길동'); a('2026-02-10', 20000, '홍길동'); a('2026-02-11', -7000, '병원'); a('2026-02-28', 5, '통장 이자', '모임통장', '수입');
+  a('2026-02-20', -23000, '가나보험02', '내통장'); a('2026-02-20', -999, '가나보험77', '내통장'); a('2026-03-20', -23000, '가나보험03', '내통장'); a('2026-04-05', -23000, '가나보험04', '내통장'); const x = a('2026-04-06', 20000, '아무개');
+  s.fund = { name: '모임', person: 'p1', pay: '모임통장', start: '2026-02', due: 20000, assign: {}, members: [{ name: '나', keys: [], premiums: [{ match: '가나보험', amount: 23000 }] }, { name: '동생', keys: ['홍길동'], premiums: [] }] };
+  s.worth.push({ person: 'p1', date: '2026-04-06', items: [{ cls: '입출금', name: '모임통장', value: 777 }, { cls: '입출금', name: '내통장', value: 100 }], invest: [], debts: [] }); s.cash = [{ person: 'p1', name: '모임통장', balance: 777, date: '2026-04-06' }]; A.ok(C.validState(s));
+  let r = C.fundStats(s); A.equal(r.end, '2026-03'); A.deepEqual(r.members.map(m => [m.name, m.total, m.due, m.diff]), [['나', 46000, 40000, 6000], ['동생', 20000, 40000, -20000]]);
+  A.equal(r.spent, 7000); A.equal(r.interest, 5); A.equal(r.balance, 777); A.equal(r.unknown.length, 1);
+  s.fund.assign[x] = '동생'; r = C.fundStats(s); A.equal(r.members[1].diff, 0); A.equal(r.unknown.length, 0);
+  const v = C.aliasView(s); A.ok(v.tx.every(t => t.pay === '내통장')); A.equal(C.worthNow(v).assets, 100); A.equal(v.cash.length, 0); A.equal(C.summarize(v, '2026').income, 0); A.equal(C.summarize(v, '2026').unknown, 70009);
+  A.ok(C.buildReview([{ date: '2026-04-07', time: '', ty: '이체', c: '이체', s: '', merchant: '홍길동', amount: 5, pay: '모임통장', memo: '' }], { rules: {}, people: s.people, person: 'p1', loans: [], fund: s.fund }).every(g => !g.ask));
+  s.fund.start = '2026-13'; A.ok(!C.validState(s));
+});
