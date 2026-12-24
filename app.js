@@ -183,10 +183,23 @@
     const line = (n, f, say, sum) => `<tr${sum ? ' class="sum"' : ''}><td>${n}</td>${c.map(x => `<td class="n">${f(x) ? won(f(x)) : '–'}</td>`).join('')}${many ? `<td class="n"><b>${won(T(f))}</b></td>` : ''}<td class="sub">${say}</td></tr>`;
     return `<section id="cover"><h2>부모님 보험료</h2><p class="sub">통장에 넣는 대신 낸 부모님 보험료입니다. 정산에는 ${fmon(S.fund.start)}부터 다 지난 달까지만 넣습니다.</p><div class="scroll"><table><thead><tr><th>달</th>${c.map(x => `<th class="n">${esc(x.name)}${x.info ? `<div class="ins">${esc(x.info)}</div>` : ''}</th>`).join('')}${many ? '<th class="n">합계</th>' : ''}<th>정산</th></tr></thead><tbody>${r.coverMonths.slice().reverse().map(k => line(fmon(k), x => x.by[k] || 0, coverSay(r, k))).join('')}</tbody><tfoot>${line('정산에 넣은 합계', x => x.counted, r.months.length + '달')}${line('올린 내역 전체', x => x.all, r.coverMonths.length + '달')}</tfoot></table></div></section>`;
   }
+  function fundBrief(r) { // 메신저에 붙여 넣을 세 줄. 받는 사람이 가족이라 더 냄, 덜 냄으로만 적음
+    const f = S.fund, n = r.months.length, out = r.rows.filter(x => !x.before && x.kind === 'out'), same = r.end.slice(0, 4) === f.start.slice(0, 4);
+    const span = !n ? '' : n === 1 ? fmon(r.end) : `${f.start.slice(0, 4)}년 ${+f.start.slice(5)}${same ? '' : '월'}~${same ? +r.end.slice(5) + '월' : fmon(r.end)}`;
+    return [`[${f.name} 정산] ${span ? span + ', ' : ''}한 사람 월 ${won(f.due)}원`,
+      ...(n ? [r.members.map(m => `${m.name} ${m.diff ? `${won(Math.abs(m.diff))}원 ${m.diff > 0 ? '더 냄' : '덜 냄'}` : '딱 맞음'}${m.premium ? '(부모님 보험료 포함)' : ''}`).join(', ')] : []),
+      [r.spent ? `쓴 돈 ${won(r.spent)}원${out.length < 3 ? `(${out.map(x => nm(x.t.merchant)).join(', ')})` : ''}` : '', r.balance == null ? '' : `지금 잔액 ${won(r.balance)}원(${+r.date.slice(5, 7)}/${+r.date.slice(8)} 기준)`].filter(Boolean).join(', ')].filter(Boolean).join('\n');
+  }
+  async function copyBrief() {
+    const t = $('#brief').textContent; let ok = false;
+    try { await navigator.clipboard.writeText(t); ok = true; } catch (e) { const a = document.createElement('textarea'); a.value = t; document.body.append(a); a.select(); try { ok = document.execCommand('copy'); } catch (x) { /* 아래에서 알림 */ } a.remove(); }
+    toast(ok ? '복사했습니다. 카톡 대화창에 붙여 넣으세요.' : '복사하지 못했습니다. 글을 끌어서 선택한 뒤 복사해 주세요.');
+  }
   function fundView() {
     const f = S.fund, r = C.fundStats(S), n = r.months.length, ms = r.allMonths.slice().reverse(), KIND = { in: '입금', out: '쓴 돈', back: '가져간 돈', interest: '이자' };
     const line = ({ t, before, kind, who }) => `<tr><td style="white-space:nowrap">${esc(t.date)}</td><td>${esc(nm(t.merchant))}${t.memo ? `<div class="sub">${esc(t.memo)}</div>` : ''}</td><td class="n ${t.amount > 0 ? 'cin' : 'cout'}">${sign(t.amount)}원</td><td>${before ? '<span class="sub">시작 전</span>' : KIND[kind]}</td><td>${before || kind === 'interest' ? '' : `<select data-fund="${esc(t.id)}" aria-label="누구 몫"><option value="">${t.amount > 0 ? '모름' : '부모님께 씀'}</option>${f.members.map(m => `<option${m.name === who ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select>`}</td></tr>`;
-    return `<section class="hero"><dl class="big"><div><dt>통장 잔액</dt><dd>${r.balance == null ? '–' : won(r.balance) + '원'}</dd><span class="sub">${r.date ? esc(r.date) + ' 파일 기준' : '파일을 올리면 나옵니다'}</span></div><div><dt>${fmon(f.start)}부터 쓴 돈</dt><dd>${won(r.spent)}원</dd></div><div><dt>한 사람이 내는 돈</dt><dd>월 ${won(f.due)}원</dd></div></dl><p class="sub" style="margin-top:10px">함께 모으는 돈이라 내 자산과 수입·지출에는 넣지 않습니다.</p></section>
+    return `<section><div class="row between"><h2>카톡으로 보낼 요약</h2><button class="btn main" data-act="copybrief">복사하기</button></div><p id="brief">${esc(fundBrief(r))}</p></section>
+    <section class="hero"><dl class="big"><div><dt>통장 잔액</dt><dd>${r.balance == null ? '–' : won(r.balance) + '원'}</dd><span class="sub">${r.date ? esc(r.date) + ' 파일 기준' : '파일을 올리면 나옵니다'}</span></div><div><dt>${fmon(f.start)}부터 쓴 돈</dt><dd>${won(r.spent)}원</dd></div><div><dt>한 사람이 내는 돈</dt><dd>월 ${won(f.due)}원</dd></div></dl><p class="sub" style="margin-top:10px">함께 모으는 돈이라 내 자산과 수입·지출에는 넣지 않습니다.</p></section>
     ${r.unknown.length ? `<div class="note">누구 몫인지 모르는 입금이 ${r.unknown.length}건 있습니다. 아래 통장 내역에서 골라 주세요.</div>` : ''}
     <section id="fund"><div class="row between"><h2>정산</h2><button class="btn" data-act="fundxls">정산표 엑셀로 저장</button></div><p class="sub">${n ? `${fmon(f.start)}부터 ${fmon(r.end)}까지 ${n}달, 한 사람이 ${won(f.due * n)}원씩 내는 것으로 계산합니다. 아직 다 지나지 않은 달은 넣지 않습니다.` : '아직 다 지난 달이 없어 낼 돈을 계산하지 않았습니다.'}</p>
       <div class="scroll"><table><thead><tr><th>누구</th><th class="n">통장에 넣은 돈</th><th class="n">부모님 보험료</th><th class="n">낸 돈 합계</th><th class="n">낼 돈</th><th>결과</th></tr></thead><tbody>${r.members.map(m => `<tr><td>${esc(m.name)}</td><td class="n">${won(m.paid)}</td><td class="n">${m.premium ? won(m.premium) : '–'}</td><td class="n"><b>${won(m.total)}</b></td><td class="n">${won(m.due)}</td><td class="${m.diff < 0 ? 'minus' : 'plus'}"><b>${fsay(m, f.due)}</b></td></tr>`).join('')}</tbody></table></div></section>
@@ -509,7 +522,7 @@
     skip: async v => { const k = S.plan.skip; S.plan.skip = k.includes(v) ? k.filter(x => x !== v) : [...k, v]; await save(); render(); },
     editpipe: v => { ui.edit = v; ui.kind = ''; render(); const f = $('[data-form=pipe] [name=monthly]'); if (v && f) f.focus(); },
     delpipe: async v => { if (confirm('이 소득을 삭제할까요?')) { S.pipes = S.pipes.filter(p => p.id !== v); await save(); render(); } },
-    fundxls: fundExcel, excel, mapok: () => { if (up.map.date < 0 || up.map.merchant < 0 || up.map.amount < 0) return toast('날짜, 사용처, 쓴 금액 칸을 골라 주세요.'); const x = C.extract(up.rows, up.header, up.map); review({ items: C.fromGeneric(x), unread: x.unread, deposits: x.deposits, src: 'card' }); render(true); },
+    copybrief: copyBrief, fundxls: fundExcel, excel, mapok: () => { if (up.map.date < 0 || up.map.merchant < 0 || up.map.amount < 0) return toast('날짜, 사용처, 쓴 금액 칸을 골라 주세요.'); const x = C.extract(up.rows, up.header, up.map); review({ items: C.fromGeneric(x), unread: x.unread, deposits: x.deposits, src: 'card' }); render(true); },
     cancelup: () => { if (up) S.people = JSON.parse(up.before); up = null; render(true); }, gopen: v => { up.open[v] = !up.open[v]; keepOpen(render); },
     gsplit: v => { const n = C.splitByAmount(up.groups[+v]); up.groups.splice(+v, 1, ...n); up.open = {}; keepOpen(render); },
     approve: async () => { await approve(); render(true); },
