@@ -16,6 +16,12 @@
 !/icons/icon-192.png
 !/icons/icon-512.png
 !/icons/apple-touch-icon.png
+!/fonts/
+/fonts/*
+!/fonts/Pretendard-Regular.subset.woff2
+!/fonts/Pretendard-SemiBold.subset.woff2
+!/fonts/Pretendard-Bold.subset.woff2
+!/fonts/LICENSE.txt
 !/lib/
 /lib/*
 !/lib/xlsx.full.min.js
