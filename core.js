@@ -58,6 +58,9 @@
     const k = norm(s).replace(/급$/, '급여') || norm(t.merchant);
     return k + (t.amount > 0 && t.ty !== '지출' ? '+' : '');
   }
+  // 같은 사람에게 보내도 금액에 따라 용도가 다를 때 쓰는 열쇠. 이름만 보는 규칙보다 먼저 적용
+  const amountOf = t => Math.abs(t.raw == null ? t.amount : t.raw);
+  const amtKeyOf = t => keyOf(t) + '|₩' + amountOf(t);
   function keyword(text) {
     const n = norm(text);
     if (!n) return null;
@@ -287,12 +290,13 @@
   }
   const BS = { '급여': '근로소득', '사업수입': '사업소득', '금융수입': '금융수입', '용돈': '기타수입', '기타수입': '기타수입' };
   function classify(t, ctx, pre) {
-    const key = keyOf(t), r = own(ctx.rules, key), out = t.amount < 0, res = (cat, ask, why, x) => ({ cat, ask, why, ...x });
+    const key = keyOf(t), byAmt = own(ctx.rules, amtKeyOf(t)), r = byAmt || own(ctx.rules, key), out = t.amount < 0, res = (cat, ask, why, x) => ({ cat, ask, why, ...x });
     if (ctx.fund && t.pay === ctx.fund.pay && ctx.person === ctx.fund.person) return res(EXCLUDE, false, '따로 관리하는 가족 통장', { special: true });
     if (t.cancelled) return res(EXCLUDE, true, '취소된 거래', { special: true });
     if (pre.bills.has(t)) return pre.bills.get(t)
       ? res(EXCLUDE, false, '카드 사용 내역이 따로 있음', { special: true })
       : res(NOCARD, true, '카드대금은 나갔지만 사용 내역이 없음', { special: true });
+    if (byAmt) return res(r.cat, false, '이름과 금액이 모두 같아 기억한 분류', { amtRule: true, byAmt: true });
     if (r) {
       if (r.always || r.streak >= AUTO_AFTER) return res(r.cat, false, r.always ? '항상 이 분류로 기억함' : `${r.streak}번 같은 답을 기억함`);
       return res(r.cat, true, r.streak ? `지난번 답을 기억함 (${r.streak}/${AUTO_AFTER})` : '미리 정해 둔 분류');
@@ -338,12 +342,19 @@
   function buildReview(items, ctx) {
     const pre = prepare(items, ctx.loans), groups = new Map(); let n = 0;
     for (const t of items) {
-      const c = classify(t, ctx, pre), k = c.special && c.ask ? 'one' + n++ : keyOf(t) + '|' + c.cat;
+      const c = classify(t, ctx, pre), k = c.special && c.ask ? 'one' + n++ : (c.amtRule ? amtKeyOf(t) : keyOf(t)) + '|' + c.cat;
       if (!groups.has(k)) groups.set(k, { key: keyOf(t), merchant: t.merchant, from: [t.ty, t.c, t.s].filter(x => x && x !== '미분류').filter((x, i, a) => a.indexOf(x) === i).join(' > '), items: [], total: 0, suggested: c.cat, always: false, ...c });
       const g = groups.get(k); g.items.push(t); g.total += t.amount;
     }
     return [...groups.values()].sort((a, b) => b.ask - a.ask || Math.abs(b.total) - Math.abs(a.total));
   }
+  // 한 줄에 여러 금액이 섞여 있으면 금액마다 한 줄로 나눔
+  const canSplit = g => !g.special && !g.amtRule && g.items.every(t => t.ty === '이체');
+  function splitByAmount(g) {
+    const m = new Map(); for (const t of g.items) { const k = amountOf(t); if (!m.has(k)) m.set(k, []); m.get(k).push(t); }
+    return [...m.entries()].sort((a, b) => b[0] - a[0]).map(([, items]) => ({ ...g, items, total: items.reduce((s, t) => s + t.amount, 0), split: true }));
+  }
+  function learnAmount(rules, t, cat) { rules[amtKeyOf(t)] = { name: t.merchant, cat, streak: 1, always: true, amount: amountOf(t) }; }
   function learn(rules, key, name, cat, always) {
     const old = own(rules, key);
     rules[key] = { name, cat, streak: old && old.cat === cat ? old.streak + 1 : 1, always: !!always || !!(old && old.always && old.cat === cat) };
@@ -351,6 +362,7 @@
   function learnFromReview(rules, groups) {
     const by = new Map();
     for (const g of groups) {
+      if (g.byAmt && !g.special) { if (!g.amtRule || g.cat !== g.suggested) learnAmount(rules, g.items[0], g.cat); continue; }
       if (g.special || (!g.ask && g.cat === g.suggested && !g.always)) continue;
       const o = by.get(g.key);
       if (o) { if (o.cat !== g.cat) o.mixed = true; } else by.set(g.key, { ...g });
@@ -439,7 +451,7 @@
     && new Set(f.members.map(m => m && m.name)).size === f.members.length && f.members.every(m => isObj(m) && str(m.name) && !!m.name && Array.isArray(m.keys) && m.keys.every(str) && Array.isArray(m.premiums) && m.premiums.every(p => isObj(p) && str(p.match) && !!norm(p.match) && Number.isFinite(p.amount))));
 
   // 기억한 분류를 바꿀 때 함께 바꿀 수 있는 지난 내역. 합계에서 뺀 취소 거래 등은 건드리지 않음
-  const ruleTxs = (s, key, cat) => isCat(cat) ? s.tx.filter(t => t.cat !== cat && t.cat !== EXCLUDE && !t.part && t.cat !== '대출이자' && t.cat !== '대출원금' && keyOf(t) === key) : [];
+  const ruleTxs = (s, key, cat) => isCat(cat) ? s.tx.filter(t => (own(s.rules, amtKeyOf(t)) ? amtKeyOf(t) : keyOf(t)) === key && t.cat !== cat && t.cat !== EXCLUDE && !t.part && t.cat !== '대출이자' && t.cat !== '대출원금') : [];
 
   /* ---- 집계 ---- */
   const lastDay = m => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5), 0)).getUTCDate();
@@ -600,12 +612,12 @@
       && Array.isArray(s.cash) && s.cash.every(c => isObj(c) && str(c.name) && str(c.date) && Number.isFinite(c.balance)) && Array.isArray(s.files) && s.files.every(f => isObj(f) && str(f.name) && str(f.from) && str(f.to) && str(f.at) && s.people.some(p => p.id === f.person)) && ['living', 'essential', 'cash'].every(k => Number.isFinite(s.plan[k])) && Array.isArray(s.plan.skip)
       && s.pipes.every(p => isObj(p) && str(p.id) && PIPES.includes(p.kind) && (p.owner === JOINT || s.people.some(x => x.id === p.owner)) && str(p.name) && Number.isFinite(p.monthly) && Number.isInteger(p.start) && (p.end === null || Number.isInteger(p.end)))
       && s.tx.every(t => isObj(t) && str(t.id) && str(t.merchant) && /^\d{4}-\d\d-\d\d$/.test(t.date) && Number.isFinite(t.amount) && isCat(t.cat) && s.people.some(p => p.id === t.person))
-      && Object.values(s.rules).every(r => isObj(r) && str(r.name) && (isCat(r.cat) || r.cat === LOAN) && Number.isFinite(r.streak))
+      && Object.values(s.rules).every(r => isObj(r) && str(r.name) && (isCat(r.cat) || r.cat === LOAN) && Number.isFinite(r.streak) && (r.amount == null || Number.isFinite(r.amount)))
       && s.watch.every(w => isObj(w) && str(w.name) && Number.isFinite(w.limit))
       && s.loans.every(l => isObj(l) && str(l.bank) && str(l.name) && Number.isFinite(l.balance) && (l.due === null || /^\d{4}-\d\d-\d\d$/.test(l.due)));
   }
   const empty = () => upgrade({ v: 2, people: [{ id: 'p1', name: '나', real: '' }, { id: 'p2', name: '남편', real: '' }], tx: [], rules: {}, watch: [], loans: [] });
 
-  return { inFund, fundStats, investStats, pipeAssets, aliasOf, aliasView, ruleTxs, INCHECK, catOf, groupOf, inPeriod, addDays, pieData, readWorth, worthNow, readCash, lostMoves, loanStats, PIPES, WORK, JOINT, upgrade, planYears, segments, planSummary, parseFileName, uploadDue, GROUPS, GROUP_NAMES, G, EXCLUDE, LOAN, UNKNOWN, NOCARD, SPOUSE, AUTO_AFTER, isCat, norm, keyOf, keyword, parseDate, parseAmount, detect, extract, isBankSalad, readBankSalad, readLoans,
+  return { amountOf, amtKeyOf, canSplit, splitByAmount, learnAmount, inFund, fundStats, investStats, pipeAssets, aliasOf, aliasView, ruleTxs, INCHECK, catOf, groupOf, inPeriod, addDays, pieData, readWorth, worthNow, readCash, lostMoves, loanStats, PIPES, WORK, JOINT, upgrade, planYears, segments, planSummary, parseFileName, uploadDue, GROUPS, GROUP_NAMES, G, EXCLUDE, LOAN, UNKNOWN, NOCARD, SPOUSE, AUTO_AFTER, isCat, norm, keyOf, keyword, parseDate, parseAmount, detect, extract, isBankSalad, readBankSalad, readLoans,
     fromGeneric, splitDuplicates, buildReview, learn, learnFromReview, commit, typeOf, monthsOf, addMonths, toPeriod, shift, label, fullMonths, summarize, allPeriods, defaultMonth, watchStats, validState, empty, dayDiff };
 });

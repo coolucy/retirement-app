@@ -195,3 +195,14 @@ test('가족 통장: 내 통계에서 빠지고, 다 지난 달까지만 정산'
   A.ok(C.buildReview([{ date: '2026-04-07', time: '', ty: '이체', c: '이체', s: '', merchant: '홍길동', amount: 5, pay: '모임통장', memo: '' }], { rules: {}, people: s.people, person: 'p1', loans: [], fund: s.fund }).every(g => !g.ask));
   s.fund.start = '2026-13'; A.ok(!C.validState(s));
 });
+test('기억: 이름과 금액이 모두 같을 때만', () => {
+  const rules = {}, a = T('이체', '이체', '', '아무개', -70000), b = T('이체', '이체', '', '아무개', -11000), mk = () => C.buildReview([a, b, a], ctx({ rules }));
+  const g = mk(); A.equal(g.length, 1); A.ok(C.canSplit(g[0]));
+  const s = C.splitByAmount(g[0]); A.deepEqual(s.map(x => [x.items.length, x.total]), [[2, -140000], [1, -11000]]);
+  s[0].cat = '자녀'; s[0].byAmt = true; s[1].cat = '식비'; C.learnFromReview(rules, s);
+  const n = mk(); A.deepEqual(n.map(x => [x.cat, x.ask, x.items.length]).sort(), [['식비', true, 1], ['자녀', false, 2]]);
+  A.equal(one({ ...a, amount: 70000 }, { rules }).cat, C.UNKNOWN); // 받은 돈은 다른 규칙
+  C.learn(rules, C.keyOf(a), '아무개', '기타'); A.equal(one(a, { rules }).cat, '자녀');
+  const st = C.empty(); st.rules = rules; st.tx = C.commit(mk(), 'p1', 'bs', nid); st.tx.forEach(t => { t.cat = '생활'; });
+  A.equal(C.ruleTxs(st, C.keyOf(a), '식비').length, 1); A.equal(C.ruleTxs(st, C.amtKeyOf(a), '식비').length, 2); A.ok(C.validState(st));
+});

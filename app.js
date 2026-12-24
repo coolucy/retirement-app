@@ -291,9 +291,15 @@
   }
   const gname = g => esc(nm(g.merchant)) + (g.items.length > 1 ? ` <span class="sub">${g.items.length}건</span>` : '');
   function monthSums(g) { const m = {}; for (const t of g.items) { const k = t.date.slice(0, 7); m[k] = (m[k] || 0) + t.amount; } return Object.keys(m).sort().reverse().map(k => `${C.label(k)} <b>${sign(m[k])}원</b>`).join('<br>'); }
+  function remember(g, i, al) {
+    if (g.special) return ''; if (g.amtRule) return `<span class="sub">${won(C.amountOf(g.items[0]))}원일 때만</span>`;
+    const pays = !al && C.canSplit(g), n = pays ? new Set(g.items.map(C.amountOf)).size : 0;
+    return (g.byAmt ? '' : `<label><input type="checkbox" data-always="${i}"${g.always ? ' checked' : ''}> 다음부터 묻지 않기</label>`)
+      + (n === 1 ? `<label style="display:block"><input type="checkbox" data-byamt="${i}"${g.byAmt ? ' checked' : ''}> ${won(C.amountOf(g.items[0]))}원일 때만 기억</label>` : n > 1 ? `<button class="btn small" data-act="gsplit" data-v="${i}" style="display:block;margin-top:4px">금액별로 나누기</button>` : '');
+  }
   function reviewRow(g, i) {
     const al = C.aliasOf(S, g.merchant);
-    return `<tr><td class="w"><button class="link" data-act="gopen" data-v="${i}" aria-expanded="${!!up.open[i]}">${gname(g)}</button></td><td class="n ${g.cat === C.EXCLUDE ? 'cnone' : g.total > 0 ? 'cin' : 'cout'}">${sign(g.total)}원</td><td class="w sub">${al ? '' : esc(g.from || '')}</td><td class="w"><select data-group="${i}" aria-label="${esc(nm(g.merchant))} 분류">${opts(g.cat, loanOpt(g.cat))}</select></td><td class="w sub">${esc(g.why)}</td><td class="w">${g.special ? '' : `<label><input type="checkbox" data-always="${i}"${g.always ? ' checked' : ''}> 다음부터 묻지 않기</label>`}</td></tr>
+    return `<tr><td class="w"><button class="link" data-act="gopen" data-v="${i}" aria-expanded="${!!up.open[i]}">${gname(g)}</button></td><td class="n ${g.cat === C.EXCLUDE ? 'cnone' : g.total > 0 ? 'cin' : 'cout'}">${sign(g.total)}원</td><td class="w sub">${al ? '' : esc(g.from || '')}</td><td class="w"><select data-group="${i}" aria-label="${esc(nm(g.merchant))} 분류">${opts(g.cat, loanOpt(g.cat))}</select></td><td class="w sub">${esc(g.why)}</td><td class="w">${remember(g, i, al)}</td></tr>
     ${up.open[i] ? `<tr class="detail"><td colspan="6" class="w">${al ? monthSums(g) : g.items.slice(0, 60).map(t => `${esc(t.date)} ${esc(t.time.slice(0, 5))} ${esc(mask(t.merchant))} <b>${sign(t.amount)}원</b> ${esc(t.pay)}${t.memo ? ` (메모: ${esc(t.memo)})` : ''}`).join('<br>')}</td></tr>` : ''}`;
   }
   function reviewView() {
@@ -334,21 +340,41 @@
     <select data-ch="month" aria-label="월"><option value="">모든 기간</option>${ui.month && C.typeOf(ui.month) !== 'm' ? `<option value="${ui.month}" selected>${C.label(ui.month)}</option>` : ''}${months.map(m => `<option value="${m}"${m === ui.month ? ' selected' : ''}>${C.label(m)}</option>`).join('')}</select>
     <select data-ch="cat" aria-label="분류"><option value="">모든 분류</option>${[...Object.keys(C.G), C.INCHECK].filter(c => used.has(c)).map(c => `<option${c === ui.cat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
     <form data-form="search" class="row"><input name="q" type="search" placeholder="사용처, 메모 검색" value="${esc(ui.q)}" aria-label="검색"><button class="btn">찾기</button></form></div>
-    ${ui.lost ? '<div class="note row between" style="margin-bottom:10px"><span>도착한 계좌의 기록이 없는 이동만 보고 있습니다. 어디로 보냈는지 기억나면 저축, 투자처럼 분류를 정해 주세요.</span><button class="btn small" data-act="alllist">전체 보기</button></div>' : ''}<p class="sub">${won(a.length)}건, 합계 ${sign(a.reduce((s, t) => s + t.amount, 0))}원. 분류를 바꾸면 다음부터 기억합니다. <span class="cin">+ 들어온 돈</span>, <span class="cout">− 나간 돈</span>, <span class="cnone">회색은 합계에서 뺀 이동</span></p>
+    ${ui.lost ? '<div class="note row between" style="margin-bottom:10px"><span>도착한 계좌의 기록이 없는 이동만 보고 있습니다. 어디로 보냈는지 기억나면 저축, 투자처럼 분류를 정해 주세요.</span><button class="btn small" data-act="alllist">전체 보기</button></div>' : ''}<p class="sub">${won(a.length)}건, 합계 ${sign(a.reduce((s, t) => s + t.amount, 0))}원. 분류를 바꾸면 이름만 볼지, 금액까지 볼지 골라서 기억합니다. <span class="cin">+ 들어온 돈</span>, <span class="cout">− 나간 돈</span>, <span class="cnone">회색은 합계에서 뺀 이동</span></p>
     <div class="scroll"><table><thead><tr><th>날짜</th><th>사람</th><th>내용</th><th class="n">금액</th><th>분류</th><th></th></tr></thead><tbody>${a.slice(0, ui.limit).map(t => `<tr><td style="white-space:nowrap">${esc(t.date)}</td><td>${esc(pname(t.person))}</td><td>${esc(mask(t.merchant))}<div class="sub">${esc([t.pay, t.memo].filter(Boolean).join(', '))}</div></td><td class="n ${C.G[t.cat] === 'none' ? 'cnone' : t.amount > 0 ? 'cin' : 'cout'}">${sign(t.amount)}</td><td><select data-tx="${esc(t.id)}" aria-label="분류">${opts(t.cat)}</select></td><td>${t.src === 'manual' ? `<button class="btn small" data-act="deltx" data-v="${esc(t.id)}">삭제</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6">조건에 맞는 내역이 없습니다.</td></tr>'}</tbody></table></div>
     ${a.length > ui.limit ? '<button class="btn" data-act="more" style="margin-top:12px">더 보기</button>' : ''}</section>`;
   }
+  // 여러 답 가운데 하나를 고르는 창. 닫으면 빈 값
+  function choose(title, list) {
+    return new Promise(ok => {
+      const d = document.createElement('dialog'); d.setAttribute('aria-labelledby', 'choose-title');
+      d.innerHTML = `<form method="dialog"><h2 id="choose-title">${esc(title)}</h2>${list.map(([v, a, b]) => `<button class="btn pick" value="${v}"><b>${esc(a)}</b><span class="sub">${esc(b)}</span></button>`).join('')}<button class="btn small" value="">취소</button></form>`;
+      d.addEventListener('submit', e => e.stopPropagation()); // 아래 공통 submit 처리가 창 닫기를 막지 않게
+      d.addEventListener('close', () => { d.remove(); ok(d.returnValue); }); document.body.append(d); d.showModal();
+    });
+  }
   async function changeTx(id, cat) {
-    const L = V().tx, t = L.find(x => x.id === id), key = C.keyOf(t), same = L.filter(x => x !== t && x.cat === t.cat && !x.part && C.keyOf(x) === key && x.person === t.person && x.cat !== '대출이자');
-    const all = same.length && confirm(`"${mask(t.merchant)}"의 다른 내역 ${same.length}건도 '${cat}'(으)로 바꿀까요?\n\n취소를 누르면 이 한 건만 바꿉니다.`);
-    const ids = new Set((all ? [t, ...same] : [t]).flatMap(x => x.ids || [x.id])), hit = S.tx.filter(x => ids.has(x.id)), keys = new Map(hit.map(x => [C.keyOf(x), x.merchant]));
+    const L = V().tx, t = L.find(x => x.id === id), key = C.keyOf(t), near = L.filter(x => x !== t && x.cat === t.cat && !x.part && C.keyOf(x) === key && x.person === t.person && x.cat !== '대출이자');
+    const own = x => !x.ids && Object.prototype.hasOwnProperty.call(S.rules, C.amtKeyOf(x)), pay = t.ty === '이체' && !t.ids, amt = C.amountOf(t), sameAmt = near.filter(x => C.amountOf(x) === amt), same = near.filter(x => !own(x) || C.amountOf(x) === amt);
+    const no = [C.NOCARD, '대출이자', '대출원금'].includes(cat), past = n => n ? `저장된 다른 ${n}건도 바꾸고, ` : '';
+    let how = 'name';
+    if (pay || same.length) {
+      how = await choose(`"${mask(t.merchant)}" ${won(amt)}원을 '${cat}'(으)로 바꿉니다. 어디까지 적용할까요?`, [
+        ...(pay && !no ? [['amt', `이름과 금액이 모두 같을 때만 (${won(amt)}원)`, past(sameAmt.length) + '앞으로도 이 금액이면 자동으로 분류합니다.']] : []),
+        ['name', '이름이 같으면 금액과 상관없이 모두', past(same.length) + (no || cat === C.EXCLUDE ? '앞으로 올리는 내역에는 적용하지 않습니다.' : '앞으로도 이 분류를 제안합니다.')],
+        ['one', '이번 한 건만', '기억하지 않습니다.']]);
+      if (!how) return;
+    }
+    const ids = new Set([t, ...(how === 'amt' ? sameAmt : how === 'name' ? same : [])].flatMap(x => x.ids || [x.id])), hit = S.tx.filter(x => ids.has(x.id)), keys = new Map(hit.map(x => [C.keyOf(x), x.merchant]));
     for (const x of hit) { x.cat = cat; x.sub = ''; }
-    if (![C.NOCARD, C.EXCLUDE, '대출이자', '대출원금'].includes(cat)) for (const [k, n] of keys) C.learn(S.rules, k, n, cat);
-    if (await save()) toast('바꾸고 기억했습니다.');
+    const keep = how === 'amt' || (how === 'name' && !no && cat !== C.EXCLUDE);
+    if (how === 'name' && !t.ids) delete S.rules[C.amtKeyOf(t)]; // 금액 규칙이 남아 있으면 이름 규칙이 가려짐
+    if (how === 'amt') C.learnAmount(S.rules, t, cat); else if (keep) for (const [k, n] of keys) C.learn(S.rules, k, n, cat);
+    if (await save()) toast(keep ? `${won(hit.length)}건을 바꾸고 기억했습니다.` : `${won(hit.length)}건을 바꿨습니다.`);
   }
 
   async function changeRule(key, cat) {
-    const r = S.rules[key], old = C.ruleTxs(S, key, cat); r.cat = cat; r.streak = 1; r.always = false;
+    const r = S.rules[key], old = C.ruleTxs(S, key, cat); r.cat = cat; r.streak = 1; r.always = r.amount != null;
     const all = old.length > 0 && confirm(`이미 저장된 "${nm(r.name)}" 내역 ${old.length}건도 '${cat}'(으)로 바꿀까요? 통계도 함께 바뀝니다.\n\n취소를 누르면 앞으로 올리는 내역에만 적용합니다.`);
     if (all) for (const t of old) { t.cat = cat; t.sub = ''; }
     if (await save()) toast(all ? `지난 내역 ${old.length}건과 통계까지 바꿨습니다.` : '앞으로 올리는 내역부터 이 분류를 씁니다.');
@@ -360,7 +386,7 @@
     return `<section><h2>줄이고 싶은 지출</h2><p class="sub">이름이 들어간 지출을 모아 월, 연 합계를 보여 주고 한도를 넘으면 알려 드립니다.</p>
     <div class="scroll"><table><tbody>${V().watch.map((w, i) => `<tr><td>${esc(w.name)}</td><td><label class="row sub">한 달 한도(원)<input data-limit="${i}" value="${w.limit || ''}" inputmode="numeric" size="9" placeholder="없음"></label></td><td class="n"><button class="btn small" data-act="delwatch" data-v="${i}">삭제</button></td></tr>`).join('')}</tbody></table></div>
     <form data-form="watch" class="row" style="margin-top:10px"><input name="name" required maxlength="40" placeholder="사용처 이름" aria-label="사용처 이름"><input name="limit" inputmode="numeric" size="12" placeholder="한 달 한도" aria-label="한 달 한도"><button class="btn">추가</button></form></section>
-    <section><h2>기억한 분류 ${r.length}곳</h2><p class="sub">같은 답을 ${C.AUTO_AFTER}번 하면 묻지 않고 자동으로 분류합니다.</p><div class="scroll"><table><thead><tr><th>사용처</th><th>분류</th><th>상태</th><th></th></tr></thead><tbody>${r.map(([k, x]) => `<tr><td>${esc(nm(x.name))}${k.endsWith('+') ? ' <span class="sub">들어온 돈</span>' : ''}</td><td><select data-rule="${esc(k)}" aria-label="분류">${opts(x.cat, loanOpt(x.cat))}</select></td><td>${x.always || x.streak >= C.AUTO_AFTER ? '자동' : `물어봄 (${x.streak}/${C.AUTO_AFTER})`}</td><td class="n"><button class="btn small" data-act="delrule" data-v="${esc(k)}">잊기</button></td></tr>`).join('') || '<tr><td colspan="4">내역을 올리고 승인하면 여기에 쌓입니다.</td></tr>'}</tbody></table></div></section>`;
+    <section><h2>기억한 분류 ${r.length}곳</h2><p class="sub">같은 답을 ${C.AUTO_AFTER}번 하면 묻지 않고 자동으로 분류합니다. 금액이 적힌 줄은 이름과 금액이 모두 같을 때만 쓰고, 이름만 보는 줄보다 먼저 적용합니다.</p><div class="scroll"><table><thead><tr><th>사용처</th><th>분류</th><th>상태</th><th></th></tr></thead><tbody>${r.map(([k, x]) => `<tr><td>${esc(nm(x.name))}${x.amount != null ? ` <b>${won(x.amount)}원일 때만</b>` : ''}${k.split('|₩')[0].endsWith('+') ? ' <span class="sub">들어온 돈</span>' : ''}</td><td><select data-rule="${esc(k)}" aria-label="분류">${opts(x.cat, loanOpt(x.cat))}</select></td><td>${x.always || x.streak >= C.AUTO_AFTER ? '자동' : `물어봄 (${x.streak}/${C.AUTO_AFTER})`}</td><td class="n"><button class="btn small" data-act="delrule" data-v="${esc(k)}">잊기</button></td></tr>`).join('') || '<tr><td colspan="4">내역을 올리고 승인하면 여기에 쌓입니다.</td></tr>'}</tbody></table></div></section>`;
   }
   function settings() {
     return `<section><h2>사람</h2><p class="sub">통장에 찍히는 실명을 적으면 부부간 이체를 알아봅니다.</p><form data-form="people" style="display:grid;gap:10px;margin-top:10px">${S.people.map(p => `<div class="row"><label class="f">부르는 이름<input name="n_${p.id}" value="${esc(p.name)}" required maxlength="12" size="10"></label><label class="f">통장 실명<input name="r_${p.id}" value="${esc(p.real || '')}" maxlength="20" size="12" autocomplete="off"></label></div>`).join('')}<div class="row"><button class="btn main">이름 저장</button><button type="button" class="btn" data-act="addperson">사람 추가</button></div></form></section>
@@ -444,6 +470,7 @@
     delpipe: async v => { if (confirm('이 소득을 삭제할까요?')) { S.pipes = S.pipes.filter(p => p.id !== v); await save(); render(); } },
     fundxls: fundExcel, excel, mapok: () => { if (up.map.date < 0 || up.map.merchant < 0 || up.map.amount < 0) return toast('날짜, 사용처, 쓴 금액 칸을 골라 주세요.'); const x = C.extract(up.rows, up.header, up.map); review({ items: C.fromGeneric(x), unread: x.unread, deposits: x.deposits, src: 'card' }); render(true); },
     cancelup: () => { if (up) S.people = JSON.parse(up.before); up = null; render(true); }, gopen: v => { up.open[v] = !up.open[v]; keepOpen(render); },
+    gsplit: v => { const n = C.splitByAmount(up.groups[+v]); up.groups.splice(+v, 1, ...n); up.open = {}; keepOpen(render); },
     approve: async () => { await approve(); render(true); },
     deltx: async v => { if (confirm('이 내역을 삭제할까요?')) { S.tx = S.tx.filter(t => t.id !== v); await save(); render(); } },
     delrule: async v => { delete S.rules[v]; await save(); render(); }, delwatch: async v => { S.watch.splice(+v, 1); await save(); render(); },
@@ -466,7 +493,8 @@
     else if (d.ch) { ui[d.ch] = t.value; ui.limit = 200; render(); }
     else if (d.map) { if (d.map === 'header') { up.header = +t.value; up.map = C.detect([up.rows[up.header]]).map; } else up.map[d.map] = +t.value; render(); }
     else if (d.fund) { S.fund.assign[d.fund] = t.value; if (await save()) toast('바꿨습니다.'); keepOpen(render); }
-    else if (d.group) up.groups[+d.group].cat = t.value;
+    else if (d.group) { const g = up.groups[+d.group]; g.cat = t.value; if (g.split && !g.byAmt) { g.byAmt = true; keepOpen(render); } }
+    else if (d.byamt) { up.groups[+d.byamt].byAmt = t.checked; keepOpen(render); }
     else if (d.always) up.groups[+d.always].always = t.checked;
     else if ('bills' in d) up.billsOn = t.checked;
     else if (d.tx) { await changeTx(d.tx, t.value); render(); }
