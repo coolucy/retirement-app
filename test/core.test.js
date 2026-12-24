@@ -211,3 +211,8 @@ test('기억: 카드·자동이체 지출도 금액별로', () => {
   const rules = {}, a = T('지출', '생활', '', '아무가게', -70000), b = { ...a, amount: -11000 }, g = C.buildReview([a, b], ctx({ rules }));
   A.ok(C.canSplit(g[0])); C.learnAmount(rules, a, '대출원금'); A.equal(one(a, { rules }).cat, '대출원금'); A.equal(one(b, { rules }).cat, '생활');
 });
+test('꾸민 엑셀을 다시 읽으면 값이 같음', async () => {
+  const X = require('../lib/xlsx.full.min.js'), Xls = require('../xls.js');
+  const u = await Xls.build([Xls.auto('표 하나', [['항목', '금액', '비중'], ['가 & <나>', 1234.4, '12.5%'], ['합계', -5, '100%']], [10, 10, 10]), { name: '둘', rows: [[{ v: 3, s: 'num', f: '1+2' }]], widths: [9], filter: 1 }]);
+  const w = X.read(u); A.deepEqual(w.SheetNames, ['표 하나', '둘']); A.deepEqual(X.utils.sheet_to_json(w.Sheets['표 하나'], { header: 1 }), [['항목', '금액', '비중'], ['가 & <나>', 1234, 0.125], ['합계', -5, 1]]); A.equal(w.Sheets['둘'].A1.f, '1+2');
+});

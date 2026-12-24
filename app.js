@@ -197,13 +197,27 @@
       ${[...f.members, { name: '', keys: [], premiums: [] }].map((m, i) => `<div class="row"><label class="f">${m.name ? '이름' : '사람 추가'}<input name="n${i}" value="${esc(m.name)}" maxlength="12" size="8"></label><label class="f">통장에 찍히는 이름<input name="k${i}" value="${esc(m.keys.join(', '))}" maxlength="80" size="16" autocomplete="off"></label><label class="f">부모님 보험 (누구=사용처:금액)<input name="p${i}" value="${esc(listText(m))}" maxlength="120" size="26" autocomplete="off"></label></div>`).join('')}
       <div><button class="btn main">저장</button></div></form><p class="sub">여러 개는 쉼표로 나눠 적습니다. 이름을 비우면 그 사람이 빠집니다.</p></details></section>`;
   }
-  function fundExcel() {
-    const f = S.fund, r = C.fundStats(S), wb = XLSX.utils.book_new(), add = (n, rows, w) => { const ws = XLSX.utils.aoa_to_sheet(rows); for (const k in ws) if (k[0] !== '!' && ws[k].t === 'n') ws[k].z = '#,##0;[Red]-#,##0'; ws['!cols'] = w.map(x => ({ wch: x })); XLSX.utils.book_append_sheet(wb, ws, n); };
-    add('정산', [[f.name], [r.end ? `${fmon(f.start)} ~ ${fmon(r.end)} (${r.months.length}달), 한 사람 월 ${won(f.due)}원` : fmon(f.start) + '부터'], ['통장 잔액', r.balance == null ? '' : r.balance, r.date ? r.date + ' 기준' : ''], [], ['누구', '통장에 넣은 돈', '부모님 보험료', '낸 돈 합계', '낼 돈', '차이', '결과'], ...r.members.map(m => [m.name, m.paid, m.premium, m.total, m.due, m.diff, fsay(m, f.due)])], [16, 16, 16, 16, 14, 14, 28]);
-    add('달마다', [['달', ...r.members.map(m => m.name)], ...r.allMonths.map(k => [fmon(k), ...r.members.map(m => m.by[k] || 0)])], [14, ...r.members.map(() => 14)]);
-    if (r.coverMonths.length) add('보험료', [['달', ...r.cover.map(c => c.name), '합계', '정산'], ...(r.cover.some(c => c.info) ? [['보험 이름', ...r.cover.map(c => c.info), '', '']] : []), ...r.coverMonths.map(k => [fmon(k), ...r.cover.map(c => c.by[k] || 0), r.cover.reduce((v, c) => v + (c.by[k] || 0), 0), coverSay(r, k)]), ['정산에 넣은 합계', ...r.cover.map(c => c.counted), r.cover.reduce((v, c) => v + c.counted, 0), ''], ['올린 내역 전체', ...r.cover.map(c => c.all), r.cover.reduce((v, c) => v + c.all, 0), '']], [18, ...r.cover.map(() => 14), 14, 18]);
-    add('통장 내역', [['날짜', '내용', '금액', '누구 몫'], ...r.rows.filter(x => !x.before).map(x => [x.t.date, nm(x.t.merchant), x.t.amount, x.kind === 'interest' ? '이자' : x.who || (x.t.amount > 0 ? '모름' : '부모님께 씀')])], [12, 24, 14, 14]);
-    download(`${f.name.replace(/[\\/:*?"<>|\s]/g, '')}_정산_${r.end || f.start}.xlsx`, new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })]));
+  const saveXls = async (name, sheets) => { try { download(name, new Blob([await Xls.build(sheets)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); } catch (e) { toast('엑셀을 만들지 못했습니다. 크롬이나 엣지의 최신 버전에서 다시 해 주세요.'); } };
+  function fundExcel() { // 가족에게 보내는 파일이라 결과는 더 냄, 덜 냄으로만 적음
+    const f = S.fund, r = C.fundStats(S), n = r.months.length, T = Xls.T, c = (v, s, x) => ({ v, s, ...(x ? { f: x } : {}) }), h = (o, x) => Object.assign(o, { h: x }), heads = l => h(l.map(v => c(v, 'head')), 26), total = (a, k) => a.reduce((v, x) => v + k(x), 0);
+    const span = n ? `${fmon(f.start)} ~ ${fmon(r.end)} (${n}달), 한 사람 월 ${won(f.due)}원` : fmon(f.start) + '부터', top = t => [h([c(t, 'title')], 36), [c(span, 'sub')], []], sheets = [];
+    const res = m => m.diff === 0 ? c('딱 맞음', T.mid) : c(`${won(Math.abs(m.diff))}원 ${m.diff > 0 ? '더 냄' : '덜 냄'}`, { ...T.mid, b: 1, color: m.diff > 0 ? '17704A' : 'B04A12', fill: m.diff > 0 ? 'E6F4EC' : 'FDEDE3' });
+    const M = r.members, C1 = r.cover, a = 9, z = a + M.length - 1, S1 = [...top(f.name + ' 정산'), heads(['통장 잔액', '', '쓴 돈', '', '한 사람이 낼 돈', '']), h([c(r.balance == null ? '' : r.balance, 'big'), c('', 'big'), c(r.spent, 'big'), c('', 'big'), c(f.due * n, 'big'), c('', 'big')], 34), [c(r.date ? `잔액은 ${r.date} 기준` : '', 'sub')], [c('정산', 'h2')],
+      heads(['이름', '통장에 넣은 돈', '부모님 보험료', '낸 돈 합계', '낼 돈', '결과']), ...M.map((m, i) => h([c(m.name, { ...T.txt, b: 1 }), c(m.paid, 'num'), c(m.premium, 'num'), c(m.total, { ...T.num, b: 1 }, `B${a + i}+C${a + i}`), c(m.due, 'num'), res(m)], 25)),
+      h([c('합계', 'tot'), ...[['B', m => m.paid], ['C', m => m.premium], ['D', m => m.total], ['E', m => m.due]].map(([q, k]) => c(total(M, k), 'totn', `SUM(${q}${a}:${q}${z})`)), c('', 'tot')], 25)], merges = ['A4:B4', 'C4:D4', 'E4:F4', 'A5:B5', 'C5:D5', 'E5:F5'];
+    if (C1.length && n) { const o = S1.length + 4; S1.push([], [c('부모님 보험료', 'h2')], heads(['누구', '보험 이름', '', '', '낸 달', '낸 돈']), ...C1.map(x => h([c(x.name, { ...T.txt, b: 1 }), c(x.info || x.p.match, 'txt'), c('', 'txt'), c('', 'txt'), c(r.months.filter(k => x.by[k]).length + '달', 'mid'), c(x.counted, 'num')], 25)), h([c('합계', 'tot'), c('', 'tot'), c('', 'tot'), c('', 'tot'), c('', 'tot'), c(total(C1, x => x.counted), 'totn', `SUM(F${o}:F${o + C1.length - 1})`)], 25)); for (let i = -1; i <= C1.length; i++) merges.push(`B${o + i}:D${o + i}`); }
+    sheets.push({ name: '정산', rows: S1, widths: [18, 17, 17, 17, 17, 21], merges });
+    // 표 하나짜리 시트: 달마다 여러 사람의 금액과 세로 합계
+    const grid = (name, title, cols, keys, val, note) => { const s0 = 5, e0 = s0 + keys.length - 1, lines = keys.map((k, i) => { const v = cols.map(x => val(x, k)), z = i % 2 ? { fill: 'F5F9F7' } : {}; return [c(fmon(k), { ...T.txt, ...z }), ...v.map(x => c(x, { ...T.num, ...z })), c(v.reduce((p, q) => p + q, 0), { ...T.num, b: 1, ...z }, `SUM(B${s0 + i}:${Xls.col(cols.length)}${s0 + i})`), ...(note ? [c(note(k), { ...T.mid, color: '5B6763', ...z })] : [])]; });
+      const sum = keys.length ? [[c('합계', 'tot'), ...[...cols, null].map((x, i) => c(total(keys, k => x ? val(x, k) : total(cols, y => val(y, k))), 'totn', `SUM(${Xls.col(i + 1)}${s0}:${Xls.col(i + 1)}${e0})`)), ...(note ? [c('', 'tot')] : [])]] : [];
+      return { name, rows: [...top(title), heads(['달', ...cols.map(x => x.name), '합계', ...(note ? ['정산'] : [])]), ...lines, ...sum], widths: [16, ...cols.map(() => 19), 17, ...(note ? [20] : [])], freeze: 4 }; };
+    sheets.push(grid('달마다', '달마다 낸 돈', M, r.allMonths, (m, k) => m.by[k] || 0));
+    if (r.coverMonths.length) { const g = grid('보험료', '부모님 보험료', C1, r.coverMonths, (x, k) => x.by[k] || 0, k => coverSay(r, k)); g.rows.push([c('정산에 넣은 합계', 'tot'), ...C1.map(x => c(x.counted, 'totn')), c(total(C1, x => x.counted), 'totn'), c(n + '달', { ...T.tot, align: 'center' })]); if (C1.some(x => x.info)) g.rows.push([], ...C1.map(x => [c(`${x.name}: ${x.info || x.p.match}`, 'sub')])); g.widths[0] = 19; sheets.push(g); }
+    const L = r.rows.filter(x => !x.before).reverse(), open = r.balance == null ? null : r.balance - total(L, x => x.t.amount); let run = open;
+    sheets.push({ name: '통장 내역', freeze: 4, widths: [14, 24, 18, 16, 16, 16], rows: [...top('통장에 들어오고 나간 돈'), heads(['날짜', '내용', '누구', '들어온 돈', '나간 돈', '잔액']), [c('', 'txt'), c('시작할 때 잔액', 'txt'), c('', 'txt'), c('', 'num'), c('', 'num'), c(open == null ? '' : open, 'num')],
+      ...L.map((x, i) => { const v = x.t.amount, y = i % 2 ? {} : { fill: 'F5F9F7' }, q = i + 6; if (run != null) run += v; return [c(x.t.date, { ...T.mid, ...y }), c(nm(x.t.merchant), { ...T.txt, ...y }), c(x.kind === 'interest' ? '이자' : x.who || (v > 0 ? '모름' : '부모님께 씀'), { ...T.mid, ...y }), c(v > 0 ? v : '', { ...T.num, color: '1F5BC4', ...y }), c(v < 0 ? -v : '', { ...T.num, color: 'B04A12', ...y }), run == null ? c('', { ...T.num, ...y }) : c(run, { ...T.num, b: 1, ...y }, `F${q - 1}+D${q}-E${q}`)]; }),
+      ...(L.length ? [[c('합계', 'tot'), c('', 'tot'), c('', 'tot'), c(total(L, x => Math.max(0, x.t.amount)), 'totn', `SUM(D6:D${L.length + 5})`), c(total(L, x => Math.max(0, -x.t.amount)), 'totn', `SUM(E6:E${L.length + 5})`), c('', 'tot')]] : [])] });
+    return saveXls(`${f.name.replace(/[\\/:*?"<>|\s]/g, '')}_정산_${r.end || f.start}.xlsx`, sheets);
   }
 
   /* ---------- 은퇴 준비 ---------- */
@@ -427,8 +441,8 @@
   function download(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3e4); }
   function excel() {
     vc = null;
-    const s = C.summarize(V(), ui.period, ui.person), P = S.people, wb = XLSX.utils.book_new(), who = ui.person ? pname(ui.person) : '부부 합산';
-    const add = (n, rows, w) => { const ws = XLSX.utils.aoa_to_sheet(rows.map(r => r.map(c => typeof c === 'string' && /^-?[\d.]+%$/.test(c) ? { t: 'n', v: parseFloat(c) / 100, z: '0.0%' } : typeof c === 'number' ? Math.round(c) : c == null ? '' : c))); for (const k in ws) if (k[0] !== '!' && ws[k].t === 'n' && ws[k].z !== '0.0%') ws[k].z = '#,##0;[Red]-#,##0'; ws['!cols'] = w.map(x => ({ wch: x })); XLSX.utils.book_append_sheet(wb, ws, n); };
+    const s = C.summarize(V(), ui.period, ui.person), P = S.people, book = [], who = ui.person ? pname(ui.person) : '부부 합산';
+    const add = (n, rows, w) => book.push(Xls.auto(n, rows.map(r => r.map(c => c == null ? '' : c)), w));
     const P1 = (a, b) => b > 0 ? pct(a, b).replace('%', '').replace('−', '-').replace(/,/g, '') + '%' : '';
     add('요약', [[`${C.label(ui.period)} ${who}`], [], ['구분', '금액(원)'], ['총수입', s.income], ['총지출', s.spend], ['플러스/마이너스', s.net], ['이동한 돈', s.moves], ['최종 남은 돈', s.rest], [], ['이동한 돈의 내용'], ['저축·투자', s.save], ['대출 원금', s.debt], ['부부간 이체', s.spouse], ['내 다른 계좌로 보낸 돈', s.moved], ['용도 확인 전 이체', s.unknown]].map((r, i) => i === 2 ? [...r, '수입 대비'] : r.length > 1 ? [...r, P1(r[1], s.income)] : r), [24, 18, 14]);
     const byP = (rows, k) => [['항목', ...P.map(p => p.name), '합계', '비중'], ...rows.map(r => [r.cat, ...P.map(p => r.by[p.id] || 0), r.total, P1(r.total, s[k])]), ['합계', ...P.map(p => (s.by[p.id] || {})[k] || 0), s[k], P1(s[k], s[k])]];
@@ -447,7 +461,7 @@
     const pl = C.planSummary(S, +today().slice(0, 4));
     if (S.pipes.length) add('은퇴 준비', [...(pl.score == null ? [] : [[pl.missing.length ? '임시 점수' : '통합 점수', pl.score], ...pl.parts.map(p => [`${p.name} (${p.max}점 만점)`, p.score]), []]), ['소득원', '누구', '월 금액', '시작 나이', '끝 나이', '메모'], ...S.pipes.map(p => [p.kind, owner(p.owner), p.monthly, p.start, p.end == null ? '평생' : p.end, p.name]), [], [`${S.people[0].name} 나이`, '소득', '월 합계', '생활비와 차이'], ...pl.segs.map(g => [`${g.from.age}~${g.to.age}세`, Object.keys(g.from.by).join(', '), g.from.total, S.plan.living ? g.from.gap : ''])], [24, 30, 14, 14, 12, 20]);
     add('상세 내역', [['날짜', '시간', '사람', '내용', '금액', '묶음', '분류', '세부', '결제수단', '메모'], ...s.txs.slice().sort((a, b) => a.date.localeCompare(b.date)).map(t => [t.date, t.time, pname(t.person), mask(t.merchant), t.amount, C.GROUP_NAMES[C.groupOf(t)], C.catOf(t), t.sub, t.pay, t.memo])], [12, 10, 8, 30, 14, 12, 18, 14, 24, 20]);
-    download(`은퇴자금_${C.label(ui.period).replace(/ /g, '')}_${who.replace(/ /g, '')}.xlsx`, new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })]));
+    book[book.length - 1].filter = 1; return saveXls(`은퇴자금_${C.label(ui.period).replace(/ /g, '')}_${who.replace(/ /g, '')}.xlsx`, book);
   }
   async function restore(f) {
     let j; try { j = JSON.parse(await f.text()); } catch { return toast('읽을 수 없는 파일입니다.'); }
@@ -463,7 +477,10 @@
       for (const x of j.alias || []) { // 바꿔 부를 이름은 설정 파일로만 정함. 이름을 비우면 원래대로
         n.alias = n.alias.filter(y => C.norm(y.match) !== C.norm(x.match)); if (x.name) n.alias.push({ match: String(x.match), name: String(x.name) });
       }
-      if (j.fund) n.fund = { assign: n.fund ? n.fund.assign : {}, ...j.fund, person: n.people[0].id };
+      if (j.fund) { // 이름이 바뀌었으면(was) 직접 고른 '누구 몫'도 새 이름으로 옮김
+        const as = n.fund ? n.fund.assign : {}, M = j.fund.members || []; for (const k in as) { const m = M.find(x => x.was === as[k]); if (m) as[k] = m.name; else if (as[k] && !M.some(x => x.name === as[k])) delete as[k]; }
+        n.fund = { assign: as, ...j.fund, person: n.people[0].id };
+      }
       if (!C.validState(n)) return toast('설정 파일의 내용이 올바르지 않습니다.');
       S = n; if (await save()) toast('설정 파일을 적용했습니다.'); return render();
     }
