@@ -231,3 +231,11 @@ test('돌아온 보험료와 우연히 반복된 소비는 고정비에서 뺌',
   for (let m = 1; m <= 5; m++) { a(m, '01', '회사', '근로소득', 3000000); a(m, 10, '가나손0' + (100 + m), '보험', -40000); a(m, 12, '가나손해보험', '기타수입', 40000); a(m, 10, '가나손0' + (200 + m), '보험', -30000); a(m, 15, '동네국수', '식비', -7000); a(m, 28, '미래11-0' + (10 + m), '생활', -14000); }
   const r = C.fixedCosts(s); A.equal(r.backSum, 160000); A.equal(r.rows[3].total, 44000); A.equal(r.total, 44000); A.equal(C.whatIf(s, { who: 'p1' }).rows.find(x => x.cat === '보험').avg, 30000);
 });
+test('가족 통장 몫인 주식은 내 자산에서 빼고 가족 통장에 더함', () => {
+  const s = C.empty(), w = (person, v) => ({ person, date: '2026-06-30', debts: [], items: [{ cls: '입출금', name: '모임통장', value: 100000 }, { cls: '주식·ETF', name: '가나 전자', value: v }, { cls: '주식·ETF', name: '다라전자', value: 5000 }], invest: [{ broker: 'ㄱ', name: '가나 전자', cost: 90000, value: v }, { broker: 'ㄱ', name: '다라전자', cost: 6000, value: 5000 }] });
+  s.worth.push(w('p1', 70000), w('p2', 30000)); s.fund = { name: '모임', person: 'p1', pay: '모임통장', start: '2026-02', due: 20000, assign: {}, members: [{ name: '나', keys: [], premiums: [] }] };
+  A.equal(C.fundStats(s).worth, 100000); s.fund.stocks = [{ match: '가나전자', name: '가나' }]; A.ok(C.validState(s));
+  const f = C.fundStats(s); A.equal(f.balance, 100000); A.equal(f.worth, 170000); A.equal(f.stocks[0].gain, -20000); A.equal(f.stocks[0].name, '가나');
+  const v = C.aliasView(s); A.equal(C.worthNow(v, 'p1').assets, 5000); A.equal(C.worthNow(v, 'p1').invest.length, 1); A.equal(C.worthNow(v, 'p2').assets, 135000); A.equal(s.worth[0].invest.length, 2);
+  s.fund.stocks = [{ match: '' }]; A.ok(!C.validState(s));
+});

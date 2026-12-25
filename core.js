@@ -410,11 +410,12 @@
   /* ---- 바꾼 이름 ----
      저장된 원본은 그대로 두고 보여 줄 때만 이름을 바꿔 사람·달마다 한 건으로 합침. 다시 올려도 중복 확인이 되고 되돌릴 수 있음 */
   const aliasOf = (s, text) => { if (!s.alias || !s.alias.length) return null; const n = norm(text); return s.alias.find(a => n.includes(norm(a.match))) || null; };
+  const fundStock = (f, name) => (f.stocks || []).find(x => norm(x.match) === norm(name)); // 내 증권 계좌에 있지만 가족 통장 몫인 주식
   const inFund = (s, t) => !!s.fund && t.person === s.fund.person && t.pay === s.fund.pay;
   function aliasView(s) {
     if (s.fund) { // 가족이 함께 모으는 통장은 내 자산과 수입·지출에서 뺌
       const f = s.fund, mine = (p, n) => !(p === f.person && n === f.pay);
-      s = { ...s, tx: s.tx.filter(t => !inFund(s, t)), cash: s.cash.filter(x => mine(x.person, x.name)), worth: s.worth.map(x => ({ ...x, items: x.items.filter(i => mine(x.person, i.name)) })) };
+      s = { ...s, tx: s.tx.filter(t => !inFund(s, t)), cash: s.cash.filter(x => mine(x.person, x.name)), worth: s.worth.map(x => ({ ...x, items: x.items.filter(i => mine(x.person, i.name) && !(x.person === f.person && i.cls === ASSETS[2] && fundStock(f, i.name))), invest: x.invest.filter(i => !(x.person === f.person && fundStock(f, i.name))) })) };
     }
     if (!s.alias || !s.alias.length) return s;
     const by = new Map(), tx = [];
@@ -449,11 +450,12 @@
       const c = cover.find(c => c.member === m.name && has([c.p.match], t) && (!c.p.amount || c.p.amount === -t.amount)); if (!c) continue;
       const k = t.date.slice(0, 7); c.by[k] = (c.by[k] || 0) - t.amount; c.all -= t.amount; if (months.includes(k)) c.counted -= t.amount;
     }
-    const sum = k => live.filter(r => r.kind === k).reduce((v, r) => v + r.t.amount, 0), snap = s.worth.filter(x => x.person === f.person).sort((x, y) => x.date < y.date ? 1 : -1)[0], bal = snap && snap.items.filter(i => i.name === f.pay);
-    return { months, end, members, cover, coverMonths: [...new Set(cover.flatMap(c => Object.keys(c.by)))].sort(), rows, spent: -sum('out') || 0, interest: sum('interest'), unknown: live.filter(r => r.kind === 'in' && !r.who), balance: bal && bal.length ? bal.reduce((v, i) => v + i.value, 0) : null, date: snap ? snap.date : '',
+    const sum = k => live.filter(r => r.kind === k).reduce((v, r) => v + r.t.amount, 0), snap = s.worth.filter(x => x.person === f.person).sort((x, y) => x.date < y.date ? 1 : -1)[0], bal = snap && snap.items.filter(i => i.name === f.pay), balance = bal && bal.length ? bal.reduce((v, i) => v + i.value, 0) : null;
+    const stocks = (snap ? snap.invest : []).filter(i => fundStock(f, i.name)).map(i => ({ ...i, name: fundStock(f, i.name).name || i.name, gain: i.value - i.cost })), stock = stocks.reduce((v, i) => v + i.value, 0);
+    return { months, end, members, cover, coverMonths: [...new Set(cover.flatMap(c => Object.keys(c.by)))].sort(), rows, spent: -sum('out') || 0, interest: sum('interest'), unknown: live.filter(r => r.kind === 'in' && !r.who), balance, stocks, stock, worth: balance === null && !stocks.length ? null : (balance || 0) + stock, date: snap ? snap.date : '',
       allMonths: [...new Set([...months, ...members.flatMap(m => Object.keys(m.by))])].sort() };
   }
-  const validFund = (f, people) => f === null || (isObj(f) && people.some(p => p.id === f.person) && str(f.name) && str(f.pay) && !!f.pay && /^\d{4}-(0[1-9]|1[0-2])$/.test(f.start) && Number.isFinite(f.due) && f.due > 0 && isObj(f.assign) && Object.values(f.assign).every(str) && Array.isArray(f.members) && f.members.length > 0
+  const validFund = (f, people) => f === null || (isObj(f) && (f.stocks === undefined || (Array.isArray(f.stocks) && f.stocks.every(x => isObj(x) && str(x.match) && !!norm(x.match) && (x.name === undefined || str(x.name))))) && people.some(p => p.id === f.person) && str(f.name) && str(f.pay) && !!f.pay && /^\d{4}-(0[1-9]|1[0-2])$/.test(f.start) && Number.isFinite(f.due) && f.due > 0 && isObj(f.assign) && Object.values(f.assign).every(str) && Array.isArray(f.members) && f.members.length > 0
     && new Set(f.members.map(m => m && m.name)).size === f.members.length && f.members.every(m => isObj(m) && str(m.name) && !!m.name && Array.isArray(m.keys) && m.keys.every(str) && Array.isArray(m.premiums) && m.premiums.every(p => isObj(p) && (p.name === undefined || str(p.name)) && (p.info === undefined || str(p.info)) && str(p.match) && !!norm(p.match) && Number.isFinite(p.amount))));
 
   // 기억한 분류를 바꿀 때 함께 바꿀 수 있는 지난 내역. 합계에서 뺀 취소 거래 등은 건드리지 않음
